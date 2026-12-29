@@ -29,7 +29,25 @@ public class SolverSelfTest {
         require(trayChoice.second.id==0 || trayChoice.second.id==2,"Match stored tile to open board");
         require(MahjongSolver.findTrayMatch(tray,List.of(tile(44,0,1)),0.2f,
             MahjongSolver.emptyBanList())==null,"Reject unmatched stored face");
-        System.out.println("SolverSelfTest: 12 assertions passed");
+        // First available pair (0,3) is a trap; other choices can clear both rows.
+        int[] faces={0,1,1,0,2,0,2,0};
+        List<Tile> trap=new ArrayList<>();
+        for(int i=0;i<faces.length;i++){
+            float[] f=new float[40];f[faces[i]]=1;
+            trap.add(new Tile(i,(i%4)*50,100+(i/4)*120,50,64,f));
+        }
+        var planned=MahjongSolver.findMove(trap,0.2f,Set.of());
+        require(planned!=null&&!MahjongSolver.pairKey(planned.first,planned.second).equals("0:3"),"Avoid known dead end");
+        while(!trap.isEmpty()){
+            var step=MahjongSolver.findMove(trap,0.2f,Set.of());
+            require(step!=null,"Plan clears trap");
+            trap.remove(step.first);trap.remove(step.second);
+        }
+        List<Tile> bridge=List.of(tile(0,0,0),tile(1,50,0),tile(2,100,1));
+        var unlock=MahjongSolver.findTrayBridge(List.of(),bridge,0.2f,Set.of());
+        require(unlock!=null&&unlock.first.id==0&&unlock.second.id==1,"Tray bridge releases partner");
+        require(MahjongSolver.findTrayBridge(List.of(held,held),bridge,0.2f,Set.of())==null,"No risky tray bridge");
+        System.out.println("SolverSelfTest: passed greedy-trap and tray safety regressions");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }

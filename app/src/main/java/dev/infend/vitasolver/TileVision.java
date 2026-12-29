@@ -13,7 +13,7 @@ import dev.infend.vitasolver.core.Tile;
  * Does not reliably infer obscured/stacked pieces or every Vita skin.
  */
 public final class TileVision {
-    private static final int MAX_W=820;
+    private static final int MAX_W=1000;
     private static final int S=18;
     private TileVision(){}
 
@@ -76,7 +76,7 @@ public final class TileVision {
         // A stored tray tile is smaller and otherwise shifts the median down.
         List<RectCandidate> boardCandidates=new ArrayList<>();
         for(RectCandidate c:candidates)
-            if(c.y>h*0.245f && c.y<h*0.86f)boardCandidates.add(c);
+            if(c.y>h*(trayMode?0.235f:0.13f) && c.y+c.h<h*0.91f)boardCandidates.add(c);
         if(boardCandidates.isEmpty())
             return new Detection(Collections.emptyList(),factor,0,Collections.emptyList(),trayMode);
 
@@ -134,8 +134,12 @@ public final class TileVision {
         for(int gy=0;gy<S;gy++)for(int gx=0;gx<S;gx++){
             int x=Math.min(width-1,c.x+Math.round(c.w*(0.15f+0.70f*(gx+0.5f)/S)));
             int y=Math.min(height-1,c.y+Math.round(c.h*(0.14f+0.69f*(gy+0.5f)/S)));
-            int rgb=pixels[y*width+x];
-            float r=Color.red(rgb)/255f,g=Color.green(rgb)/255f,b=Color.blue(rgb)/255f;
+            // Area sample instead of one pixel: reduce scaling and antialiasing noise.
+            int x2=Math.min(width-1,x+1),y2=Math.min(height-1,y+1);
+            int p0=pixels[y*width+x],p1=pixels[y*width+x2],p2=pixels[y2*width+x],p3=pixels[y2*width+x2];
+            float r=(Color.red(p0)+Color.red(p1)+Color.red(p2)+Color.red(p3))/1020f;
+            float g=(Color.green(p0)+Color.green(p1)+Color.green(p2)+Color.green(p3))/1020f;
+            float b=(Color.blue(p0)+Color.blue(p1)+Color.blue(p2)+Color.blue(p3))/1020f;
             float low=Math.min(r,Math.min(g,b));
             float dark=Math.max(0f,(0.77f-low)/0.77f);
             float red=Math.max(0f,r-Math.max(g,b)-0.04f);

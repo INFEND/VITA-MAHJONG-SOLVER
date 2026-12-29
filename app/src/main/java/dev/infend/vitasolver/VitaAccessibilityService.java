@@ -24,6 +24,8 @@ public final class VitaAccessibilityService extends AccessibilityService {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private OverlayController overlay;
     private boolean busy=false;
+    private int noMoveFrames=0;
+    private long generation=0;
     private long lastAction=0;
     private int lastCount=-1,failures=0,iterations=0;
     private Set<String> banned=new HashSet<>();
@@ -56,12 +58,15 @@ public final class VitaAccessibilityService extends AccessibilityService {
     }
 
     private void stop(String text){
+        generation++;
+        handler.removeCallbacks(tick);
         prefs().edit().putBoolean("running",false).apply();
         publish(this,text);if(overlay!=null)overlay.update();
     }
     public void toggle(){
         boolean next=!prefs().getBoolean("running",false);
         prefs().edit().putBoolean("running",next).apply();
+        generation++;noMoveFrames=0;
         failures=0;lastCount=-1;banned.clear();lastBoard="";
         publish(this,next?"Автоигра включена":"Автоигра остановлена");
         if(overlay!=null)overlay.update();
@@ -76,11 +81,13 @@ public final class VitaAccessibilityService extends AccessibilityService {
         if(busy||!prefs().getBoolean("running",false)){if(busy)handler.postDelayed(tick,400);return;}
         AccessibilityNodeInfo root=getRootInActiveWindow();
         if(root==null||root.getPackageName()==null||!GAME.contentEquals(root.getPackageName())){
+            if(root!=null)root.recycle();
             publish(this,"Ожидаю открытого Vita Mahjong");
             handler.postDelayed(tick,1600);return;
         }
         root.recycle();
         busy=true;
+        final long captureGeneration=generation;
         try{
             takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
                 @Override public void onSuccess(ScreenshotResult shot){
@@ -102,7 +109,10 @@ public final class VitaAccessibilityService extends AccessibilityService {
                             captured.recycle();return;
                         }
                         captured.recycle();
-                        handler.post(()->onDetection(detected));
+                        handler.post(()->{
+                            if(captureGeneration!=generation){busy=false;kick();return;}
+                            onDetection(detected);
+                        });
                     },"vita-vision").start();
                 }
                 @Override public void onFailure(int errorCode){
@@ -116,6 +126,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
     private void onDetection(TileVision.Detection seen){
         busy=false;
         if(!prefs().getBoolean("running",false))return;
+        if(!gameForeground()){kick();return;}
         List<Tile> tiles=seen.tiles;
         if(seen.trayMode ? (tiles.isEmpty() && seen.tray.isEmpty()) : tiles.size()<2){
             failures++;
@@ -131,7 +142,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
             // Either the previous pair did not disappear, or the game has settled.
             failures++;
             if(failures>=5){stop("Пауза: выбранные плитки не исчезают. Нужна калибровка.");return;}
-        }else{banned.clear();failures=0;}
+        }else{banned.clear();failures=0;noMoveFrames=0;}
         lastBoard=board;lastCount=tiles.size();
         float threshold=prefs().getInt("tolerance",28)/100f;
         MahjongSolver.Move storedMatch=seen.trayMode
@@ -140,22 +151,32 @@ public final class VitaAccessibilityService extends AccessibilityService {
         MahjongSolver.Move move=storedMatch!=null ? storedMatch
             : (seen.trayMode && seen.tray.size()>=3
                 ?null:MahjongSolver.findMove(tiles,threshold,banned));
+        boolean bridge=false;
+        if(move==null&&seen.trayMode){
+            move=MahjongSolver.findTrayBridge(seen.tray,tiles,threshold,banned);
+            bridge=move!=null;
+        }
         if(move==null){
             if(tiles.isEmpty() && prefs().getBoolean("auto_next",true) && clickNextLevel()){
                 publish(this,"Продолжаю прохождение");handler.postDelayed(tick,1600);return;
             }
+            if(++noMoveFrames<3){publish(this,"Повторная проверка поля");handler.postDelayed(tick,650);return;}
             stop(seen.trayMode
                 ?"Пауза: нет безопасного совпадения для лотка ("+seen.tray.size()+"/4)."
                 :"Пауза: нет уверенно распознанной свободной пары ("+tiles.size()+" плиток)");
             return;
         }
+        noMoveFrames=0;
         boolean fromTray=storedMatch!=null;
-        if(fromTray)banned.add("T:"+move.first.id+":"+move.second.id);
+        if(bridge)banned.add("B:"+move.first.id);
+        else if(fromTray)banned.add("T:"+move.first.id+":"+move.second.id);
         else banned.add(MahjongSolver.pairKey(move.first,move.second));
         publish(this,"Ход "+(++iterations)+" · "+(seen.trayMode?"лоток "+seen.tray.size()+"/4":"поле")+
             " · плиток: "+tiles.size()+" · сходство: "+Math.round((1-move.distance)*100)+"%");
         busy=true;
         final int delay=prefs().getInt("tap_delay",280);
+        final long actionGeneration=generation;
+        final Tile first=move.first,second=move.second;
         if(seen.trayMode) {
             // After EVERY tap re-read the tray and the board: the other tile may move.
             Tile target=fromTray?move.second:move.first;
@@ -164,18 +185,23 @@ public final class VitaAccessibilityService extends AccessibilityService {
                 handler.postDelayed(tick,Math.max(400,delay));
             });
         }else{
-            tap(move.first.centerX()/seen.scale,move.first.centerY()/seen.scale,()->
-                handler.postDelayed(()->tap(move.second.centerX()/seen.scale,move.second.centerY()/seen.scale,()->{
-                    busy=false;lastAction=System.currentTimeMillis();handler.postDelayed(tick,Math.max(400,delay));
-                }),delay));
+            tap(first.centerX()/seen.scale,first.centerY()/seen.scale,()->
+                handler.postDelayed(()->{
+                    if(actionGeneration!=generation||!gameForeground()||!prefs().getBoolean("running",false)){
+                        busy=false;kick();return;
+                    }
+                    tap(second.centerX()/seen.scale,second.centerY()/seen.scale,()->{
+                        busy=false;lastAction=System.currentTimeMillis();handler.postDelayed(tick,Math.max(400,delay));
+                    });
+                },Math.max(80,delay)));
         }
     }
 
     private String fingerprint(List<Tile> tiles,List<Tile> tray){
         long acc=1469598103934665603L;
         for(Tile t:tiles){
-            acc^=t.centerX();acc*=1099511628211L;
-            acc^=t.centerY();acc*=1099511628211L;
+            acc^=Math.round(t.centerX()/4f);acc*=1099511628211L;
+            acc^=Math.round(t.centerY()/4f);acc*=1099511628211L;
             for(int i=0;i<t.signature.length;i+=61){acc^=(long)(t.signature[i]*100);acc*=1099511628211L;}
         }
         // A tray update counts as a changed board even if visible field tiles remain.
@@ -187,7 +213,17 @@ public final class VitaAccessibilityService extends AccessibilityService {
         return Long.toHexString(acc);
     }
 
+    private boolean gameForeground(){
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(root==null)return false;
+        try{return GAME.contentEquals(root.getPackageName()==null?"":root.getPackageName());}
+        finally{root.recycle();}
+    }
+
     private void tap(float x,float y,Runnable complete){
+        if(!prefs().getBoolean("running",false)||!gameForeground()){
+            busy=false;kick();return;
+        }
         Path p=new Path();p.moveTo(x,y);
         GestureDescription.Builder builder=new GestureDescription.Builder();
         builder.addStroke(new GestureDescription.StrokeDescription(p,0,45));
