@@ -11,7 +11,7 @@ import dev.infend.vitasolver.core.TemplateLibrary;
 import android.content.Context;
 
 /**
- * Template-free prototype for clean, exposed Mahjong tile faces.
+ * Visible tile detector with optional sprite-derived reference identities.
  * Does not reliably infer obscured/stacked pieces or every Vita skin.
  */
 public final class TileVision {
@@ -23,7 +23,15 @@ public final class TileVision {
     public static synchronized void initTemplates(Context c){
         java.io.File file=new java.io.File(c.getFilesDir(),"vita_templates.tsv");
         if(file.isFile())try(java.io.InputStream in=new java.io.FileInputStream(file)){templates=TemplateLibrary.load(in);return;}catch(java.io.IOException ignored){}
+        try(java.io.InputStream in=c.getAssets().open("vita_templates_full.tsv")){templates=TemplateLibrary.load(in);return;}catch(java.io.IOException ignored){}
         try(java.io.InputStream in=c.getAssets().open("vita_templates.gz.b64")){templates=TemplateLibrary.loadCompressed(in);}catch(java.io.IOException ignored){templates=TemplateLibrary.empty();}
+    }
+    public static synchronized void resetTemplates(Context c) throws java.io.IOException{
+        TemplateLibrary built;
+        try(java.io.InputStream in=c.getAssets().open("vita_templates_full.tsv")){built=TemplateLibrary.load(in);}
+        java.io.File custom=new java.io.File(c.getFilesDir(),"vita_templates.tsv");
+        if(custom.exists()&&!custom.delete())throw new java.io.IOException("Не удалось удалить пользовательскую библиотеку");
+        templates=built;
     }
     public static synchronized int importTemplates(Context c,java.io.InputStream in) throws java.io.IOException{
         byte[] data=TemplateLibrary.readLimited(in);TemplateLibrary lib=TemplateLibrary.load(new java.io.ByteArrayInputStream(data));

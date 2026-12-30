@@ -157,7 +157,13 @@ public final class MainActivity extends Activity {
             Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(pick,IMPORT_TEMPLATES);
         });
-        spaced(refs,label("Встроены 42 классических эталона. Расширенный файл VITA-3.23.0-templates.tsv импортируется один раз.",11,MUTED,false),8);
+        Button resetRefs=button("ВОССТАНОВИТЬ ВСТРОЕННУЮ БИБЛИОТЕКУ");spaced(refs,resetRefs,8);
+        resetRefs.setOnClickListener(v->{
+            if(prefs().getBoolean("running",false)&&VitaAccessibilityService.enabled())VitaAccessibilityService.toggleRunning();
+            try{TileVision.resetTemplates(this);templateStatus.setText("Активных эталонов: "+TileVision.templateCount());}
+            catch(java.io.IOException e){new AlertDialog.Builder(this).setMessage(e.getMessage()).setPositiveButton("ОК",null).show();}
+        });
+        spaced(refs,label("722 эталона Vita Mahjong 3.23.0 встроены. Ручной импорт не требуется; можно подключить собственный TSV.",11,MUTED,false),8);
         LinearLayout ota=panel();spaced(root,ota,16);
         spaced(ota,label("ОБНОВЛЕНИЯ · OTA",12,CYAN,true),0);
         spaced(ota,label("GitHub Releases · постоянная подпись · SHA-256",12,MUTED,false),8);

@@ -8,6 +8,15 @@ public final class TemplateLibrary {
     public static final int MAX_BYTES=256*1024;
     private final List<Entry> entries;
     private static final int S=18,D=8;
+    // 65536 exact packed-byte combinations; avoid four per-channel calculations per comparison.
+    private static final byte[] DIFF=new byte[65536],INK=new byte[65536];
+    static{
+        for(int a=0;a<256;a++)for(int b=0;b<256;b++){
+            int diff=0,ink=0;
+            for(int c=0;c<4;c++){int x=(a>>(2*c))&3,y=(b>>(2*c))&3;diff+=Math.abs(x-y);ink+=Math.max(x,y);}
+            DIFF[(a<<8)|b]=(byte)diff;INK[(a<<8)|b]=(byte)ink;
+        }
+    }
     private final Map<String,String> cache=new LinkedHashMap<String,String>(256,.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>2048;}
     };
@@ -70,11 +79,12 @@ public final class TemplateLibrary {
         }
         return out;
     }
-    private static float distance(byte[] a,byte[] b){
+    public static float packedDistance(byte[] a,byte[] b){
+        if(a.length!=64||b.length!=64)return 1f;
         int diff=0,ink=0;
         for(int i=0;i<a.length;i++){
-            int aa=a[i]&255,bb=b[i]&255;
-            for(int c=0;c<4;c++){int av=(aa>>(c*2))&3,bv=(bb>>(c*2))&3;diff+=Math.abs(av-bv);ink+=Math.max(av,bv);}
+            int key=((a[i]&255)<<8)|(b[i]&255);
+            diff+=DIFF[key];ink+=INK[key];
         }
         return ink<4?1f:(float)diff/ink;
     }
@@ -84,7 +94,7 @@ public final class TemplateLibrary {
         String cached=cache.get(key);if(cached!=null)return cached;
         Entry best=null;float first=Float.MAX_VALUE,second=Float.MAX_VALUE;
         float[] scores=new float[entries.size()];
-        for(int i=0;i<entries.size();i++){Entry e=entries.get(i);float d=distance(query,e.data);scores[i]=d;if(d<first){first=d;best=e;}}
+        for(int i=0;i<entries.size();i++){Entry e=entries.get(i);float d=packedDistance(query,e.data);scores[i]=d;if(d<first){first=d;best=e;}}
         if(best!=null)for(int i=0;i<entries.size();i++)if(!entries.get(i).name.equals(best.name))second=Math.min(second,scores[i]);
         String identity=best!=null&&first<=.20f&&second-first>=.10f?best.name:"";
         cache.put(key,identity);return identity;

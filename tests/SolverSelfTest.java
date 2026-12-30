@@ -95,6 +95,31 @@ public class SolverSelfTest {
         try(var in=new java.io.FileInputStream("app/src/main/assets/vita_templates.gz.b64")){
             require(TemplateLibrary.loadCompressed(in).size()==42,"All built-in descriptors load");
         }
+        byte[] full=java.nio.file.Files.readAllBytes(java.nio.file.Path.of("app/src/main/assets/vita_templates_full.tsv"));
+        require(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(full)).equals("f5dac93469a0eb98c08f27ec51940731522d8173a1e104b86a9b148ef11edd05"),"Full original descriptor pack checksum");
+        require(TemplateLibrary.load(new java.io.ByteArrayInputStream(full)).size()==722,"Full library bundled");
+        Random random=new Random(12345);
+        for(int trial=0;trial<200;trial++){
+            byte[] a=new byte[64],b=new byte[64];random.nextBytes(a);random.nextBytes(b);
+            int diff=0,ink=0;
+            for(int k=0;k<64;k++)for(int j=0;j<4;j++){
+                int av=((a[k]&255)>>(j*2))&3,bv=((b[k]&255)>>(j*2))&3;
+                diff+=Math.abs(av-bv);ink+=Math.max(av,bv);
+            }
+            require(Math.abs(TemplateLibrary.packedDistance(a,b)-(ink<4?1f:(float)diff/ink))<0.000001f,"Packed LUT preserves exact metric");
+        }
+        // Solvable random nested rows: symmetric matching allows the outer pairs to be removed.
+        for(int trial=0;trial<60;trial++){
+            int pairs=3+random.nextInt(6);
+            List<Tile> row=new ArrayList<>();
+            int[] kinds=new int[pairs];for(int k=0;k<pairs;k++)kinds[k]=random.nextInt(8);
+            for(int k=0;k<pairs*2;k++)row.add(tile(k,k*50,kinds[Math.min(k,pairs*2-1-k)]));
+            while(!row.isEmpty()){
+                var step=MahjongSolver.findMove(row,.20f,Set.of());
+                require(step!=null&&MahjongSolver.isFree(step.first,row)&&MahjongSolver.isFree(step.second,row),"Legal route on generated board");
+                row.remove(step.first);row.remove(step.second);
+            }
+        }
         float[] s1=new float[18*18*4],s2=new float[s1.length];
         for(int y=4;y<14;y++)for(int x=4;x<14;x++){s1[(y*18+x)*4]=1;s2[(y*18+x)*4+2]=1;}
         String a64=Base64.getEncoder().encodeToString(TemplateLibrary.descriptor(s1));

@@ -31,7 +31,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
     private int lastCount=-1,failures=0,iterations=0;
     private Set<String> banned=new HashSet<>();
     private String lastBoard="";
-    private TileVision.Detection stableFrame, beforeMove;
+    private TileVision.Detection stableFrame, beforeMove, banFrame;
     private Tile pendingFirst,pendingSecond;
     private int verificationFrames, unstableFrames;
     private int visionPass=0, recoveryAttempts=0;
@@ -39,7 +39,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
     private boolean pendingSecondTap;
     private long notBefore;
     private void resetObservation(){
-        stableFrame=null;beforeMove=null;pendingFirst=null;pendingSecond=null;
+        stableFrame=null;beforeMove=null;banFrame=null;pendingFirst=null;pendingSecond=null;
         pendingSecondTap=false;verificationFrames=0;unstableFrames=0;
         notBefore=0;visionPass=0;recoveryAttempts=0;lastRecovery=0;
     }
@@ -167,6 +167,8 @@ public final class VitaAccessibilityService extends AccessibilityService {
             schedule(650);return;
         }
         lastCount=tiles.size();
+        int identified=0;for(Tile t:tiles)if(!t.reference.isEmpty())identified++;
+        publish(this,"Анализ: "+tiles.size()+" плиток · эталоны "+identified+"/"+tiles.size());
         float threshold=prefs().getInt("tolerance",28)/100f;
         // Planning can be CPU-intensive; never block Accessibility's main thread.
         busy=true;
@@ -233,8 +235,9 @@ public final class VitaAccessibilityService extends AccessibilityService {
                 stop("Пауза: результат хода не подтверждён. Проверь поле перед продолжением.");return false;
             }
             beforeMove=null;pendingFirst=null;pendingSecond=null;verificationFrames=0;
-        }else if(!BoardObservation.sameIds(stableFrame.tiles,seen.tiles)){
-            banned.clear();
+        }
+        if(banFrame!=null&&(!BoardObservation.sameIds(banFrame.tiles,seen.tiles)||!BoardObservation.sameIds(banFrame.tray,seen.tray)||banFrame.trayMode!=seen.trayMode)){
+            banned.clear();banFrame=null;
         }
         stableFrame=seen;
         return true;
@@ -267,7 +270,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         noMoveFrames=0;
         busy=true;
         final int delay=prefs().getInt("tap_delay",280);
-        beforeMove=seen;stableFrame=null;verificationFrames=0;
+        beforeMove=seen;banFrame=seen;stableFrame=null;verificationFrames=0;
         if(seen.trayMode){
             Tile target=plan.target;
             pendingFirst=target;pendingSecond=null;pendingSecondTap=false;

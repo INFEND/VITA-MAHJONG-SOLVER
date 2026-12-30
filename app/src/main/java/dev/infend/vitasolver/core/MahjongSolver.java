@@ -254,6 +254,16 @@ public final class MahjongSolver {
         List<Edge> choices=search.moves(live);
         choices.removeIf(e->banned.contains(pairKey(tiles.get(e.a),tiles.get(e.b))));
         if(choices.isEmpty())return null;
+        // For a coherent small observation, first try to prove a complete route.
+        // It is only a route for the visible model, never a claim about hidden tiles.
+        if(tiles.size()<=36&&tiles.size()%2==0&&tiles.stream().allMatch(t->t.tappable&&distance(t.signature,t.signature)<=maxDistance)){
+            Exact exact=new Exact(search,2500,65);
+            for(Edge e:choices){
+                Tile a=tiles.get(e.a),b=tiles.get(e.b);
+                if(exact.visit(search.after(live,e)))return new Move(a,b,e.d,search.rank(live,e));
+                if(exact.exhausted)break;
+            }
+        }
         Move best=null;
         int bestDepth=-1;
         for(int i=0;i<choices.size();i++){
