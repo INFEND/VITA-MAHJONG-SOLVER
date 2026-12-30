@@ -13,7 +13,7 @@ public final class VitaReplay {
     public static void main(String[] args)throws Exception{
         if(args.length<1||args.length>2)throw new IllegalArgumentException("Usage: replay.sh screenshot.png|diagnostic.zip [auto|classic|tray]");
         String mode=args.length==2?args[1]:"auto";
-        if(!Set.of("auto","classic","tray").contains(mode))throw new IllegalArgumentException("Unsupported mode");
+        if(!Set.of("auto","classic","tray","collector").contains(mode))throw new IllegalArgumentException("Unsupported mode");
         BufferedImage image;
         Path path=Path.of(args[0]);
         if(path.toString().toLowerCase(Locale.ROOT).endsWith(".zip")){
@@ -36,10 +36,10 @@ public final class VitaReplay {
         for(int pass=0;pass<3;pass++){
             long start=System.nanoTime();
             var d=PixelVision.detect(pixels,w,h,scale,mode,pass,refs);
-            System.out.printf(Locale.ROOT,"pass=%d mode=%s board=%d tray=%d vision=%.1fms%n",pass,d.trayMode?"tray":"classic",d.tiles.size(),d.tray.size(),(System.nanoTime()-start)/1e6);
+            System.out.printf(Locale.ROOT,"pass=%d mode=%s board=%d tray=%d vision=%.1fms%n",pass,d.topOnly?"collector":d.trayMode?"tray":"classic",d.tiles.size(),d.tray.size(),(System.nanoTime()-start)/1e6);
             for(Tile t:d.tiles)System.out.printf(Locale.ROOT,"  #%d x=%d y=%d w=%d h=%d playable=%s ref=%s%n",t.id,t.x,t.y,t.width,t.height,t.tappable,t.reference);
             if(d.trayMode){
-                var move=MahjongSolver.findTrayPlan(d.tray,d.tiles,.28f,Set.of());
+                var move=MahjongSolver.findTrayPlan(d.tray,d.tiles,.28f,Set.of(),d.topOnly);
                 System.out.println(move==null?"  no safe modeled tap":"  tap #"+move.target.id+" pairs="+move.cleared+" completeVisible="+move.clearsVisibleBoard);
             }else{
                 var move=MahjongSolver.findMove(d.tiles,.28f,Set.of());

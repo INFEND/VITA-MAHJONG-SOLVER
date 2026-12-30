@@ -166,7 +166,28 @@ public class SolverSelfTest {
             collectorBoard.remove(step.target);executed++;
         }
         require(executed==12&&collectorHeld.isEmpty(),"Collector simulation clears the board");
-        System.out.println("SolverSelfTest: passed full collector route, pixel pipeline, transition and reference regressions");
+        // Reproduce the supplied IQ 5.2 screenshot's measured gold frame colors
+        // and normalized geometry (1000 x 2200 after Android scaling).
+        int ww=1000,hh=2200;int[] goldPixels=new int[ww*hh];Arrays.fill(goldPixels,0xff4c0304);
+        for(int y=222;y<=375;y++)for(int x=265;x<=735;x++)
+            goldPixels[y*ww+x]=(y<234||y>365||x<278||x>722)?0xffa05c23:0xff3a150a;
+        require(dev.infend.vitasolver.core.PixelVision.goldCollector(goldPixels,ww,hh)!=null,"Observed gold tray recognized");
+        var goldFrame=dev.infend.vitasolver.core.PixelVision.detect(goldPixels,ww,hh,1f,"auto",2,TemplateLibrary.empty());
+        require(goldFrame.trayMode&&goldFrame.topOnly&&goldFrame.tray.isEmpty(),"Empty gold collector routed correctly");
+        require(dev.infend.vitasolver.core.PixelVision.goldCollector(new int[ww*hh],ww,hh)==null,"Blank screen not a gold tray");
+        // Exact coordinates of the confidently matched seven-bamboo faces in IQ 5.2.
+        Tile bambooTop=new Tile(1,807,611,148,181,tile(1,0,7).signature);
+        Tile bambooMiddle=new Tile(8,325,944,149,181,tile(8,0,7).signature);
+        List<Tile> iq=List.of(bambooTop,bambooMiddle,
+            new Tile(7,173,944,149,180,tile(7,0,8).signature),
+            new Tile(9,477,944,149,182,tile(9,0,9).signature));
+        require(!MahjongSolver.isFree(bambooMiddle,iq),"Old side rule rejects middle tile");
+        require(MahjongSolver.findMove(iq,.2f,Set.of())==null,"Old solver stalls");
+        var goldPlan=MahjongSolver.findTrayPlan(List.of(),iq,.28f,Set.of(),true);
+        require(goldPlan!=null&&(goldPlan.target.id==1||goldPlan.target.id==8),"Gold collector can start the real observed pair");
+        var goldNext=MahjongSolver.findTrayPlan(List.of(bambooTop),iq.stream().filter(x->x.id!=1).toList(),.28f,Set.of(),true);
+        require(goldNext!=null&&goldNext.target.id==8,"Stored bamboo matches middle face");
+        System.out.println("SolverSelfTest: passed IQ 5.2 geometry/color regression and prior tests");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }

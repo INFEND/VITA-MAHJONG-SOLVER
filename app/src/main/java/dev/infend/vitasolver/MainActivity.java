@@ -118,8 +118,8 @@ public final class MainActivity extends Activity {
         spaced(options,label("Режим игрового поля",13,FG,true),16);
         Button mode=button(modeLabel());spaced(options,mode,6);
         mode.setOnClickListener(v->{
-            String[] values={"auto","classic","tray"};
-            String[] titles={"Автоматически (по цвету лотка)","Классические пары","Лоток на 4 плитки"};
+            String[] values={"auto","classic","tray","collector"};
+            String[] titles={"Автоматически","Классические пары","Лоток с боковыми блокировками","Золотой лоток (верхние плитки)"};
             int selected=java.util.Arrays.asList(values).indexOf(prefs().getString("game_mode","auto"));
             new AlertDialog.Builder(this).setTitle("Режим поля")
                 .setSingleChoiceItems(titles,Math.max(0,selected),(d,which)->{
@@ -209,7 +209,7 @@ public final class MainActivity extends Activity {
     }
     private String modeLabel(){
         String mode=prefs().getString("game_mode","auto");
-        return "classic".equals(mode)?"Классические пары":"tray".equals(mode)?"Лоток на 4 плитки":"Автоматически";
+        return "collector".equals(mode)?"Золотой лоток":"classic".equals(mode)?"Классические пары":"tray".equals(mode)?"Лоток с блокировками":"Автоматически";
     }
     private void toggle(LinearLayout box,String title,String pref,boolean def){
         Switch sw=new Switch(this);sw.setText(title);sw.setTextColor(FG);sw.setTextSize(13);

@@ -22,7 +22,7 @@ public final class DiagnosticSnapshot {
             JSONObject next=new JSONObject();
             next.put("format",1);next.put("timestamp_ms",System.currentTimeMillis());
             next.put("screen_width",bitmap.getWidth());next.put("screen_height",bitmap.getHeight());
-            next.put("scale",d.scale);next.put("mode",mode);next.put("tray_mode",d.trayMode);
+            next.put("scale",d.scale);next.put("mode",mode);next.put("tray_mode",d.trayMode);next.put("top_only",d.topOnly);
             next.put("vision_pass",pass);next.put("templates",TileVision.templateCount());
             next.put("visible_candidates",d.visibleCandidates);
             next.put("board",tiles(d.tiles));next.put("tray",tiles(d.tray));

@@ -46,10 +46,10 @@ public final class TileVision {
         public final float scale;
         public final int visibleCandidates;
         public final List<Tile> tray;
-        public final boolean trayMode;
-        Detection(List<Tile> tiles,float scale,int count,List<Tile> tray,boolean trayMode){
+        public final boolean trayMode,topOnly;
+        Detection(List<Tile> tiles,float scale,int count,List<Tile> tray,boolean trayMode,boolean topOnly){
             this.tiles=tiles;this.scale=scale;visibleCandidates=count;
-            this.tray=tray;this.trayMode=trayMode;
+            this.tray=tray;this.trayMode=trayMode;this.topOnly=topOnly;
         }
     }
 
@@ -64,6 +64,6 @@ public final class TileVision {
         source.getPixels(px,0,w,0,0,w,h);
         if(source!=screenshot)source.recycle();
         dev.infend.vitasolver.core.PixelVision.Detection d=dev.infend.vitasolver.core.PixelVision.detect(px,w,h,factor,mode,pass,templates);
-        return new Detection(d.tiles,d.scale,d.visibleCandidates,d.tray,d.trayMode);
+        return new Detection(d.tiles,d.scale,d.visibleCandidates,d.tray,d.trayMode,d.topOnly);
     }
 }

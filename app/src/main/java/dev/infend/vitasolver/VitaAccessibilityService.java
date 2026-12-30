@@ -44,7 +44,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         notBefore=0;visionPass=0;recoveryAttempts=0;lastRecovery=0;
     }
     private boolean sameFrame(TileVision.Detection a,TileVision.Detection b){
-        return a!=null&&b!=null&&a.trayMode==b.trayMode&&Math.abs(a.scale-b.scale)<0.001f
+        return a!=null&&b!=null&&a.trayMode==b.trayMode&&a.topOnly==b.topOnly&&Math.abs(a.scale-b.scale)<0.001f
             &&BoardObservation.same(a.tiles,b.tiles)&&BoardObservation.same(a.tray,b.tray);
     }
     private void schedule(long delay){
@@ -180,7 +180,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         }
         lastCount=tiles.size();
         int identified=0;for(Tile t:tiles)if(!t.reference.isEmpty())identified++;
-        publish(this,"Анализ: "+tiles.size()+" плиток · эталоны "+identified+"/"+tiles.size());
+        publish(this,"Анализ: "+(seen.topOnly?"золотой лоток · ":seen.trayMode?"лоток · ":"классика · ")+tiles.size()+" плиток · эталоны "+identified+"/"+tiles.size());
         float threshold=prefs().getInt("tolerance",28)/100f;
         // Planning can be CPU-intensive; never block Accessibility's main thread.
         busy=true;
@@ -189,7 +189,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         new Thread(()->{
             try{
                 MahjongSolver.TrayPlan plan=seen.trayMode
-                    ?MahjongSolver.findTrayPlan(seen.tray,tiles,threshold,rejected):null;
+                    ?MahjongSolver.findTrayPlan(seen.tray,tiles,threshold,rejected,seen.topOnly):null;
                 MahjongSolver.Move pair=seen.trayMode?null:MahjongSolver.findMove(tiles,threshold,rejected);
                 handler.post(()->{
                     busy=false;
@@ -227,7 +227,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         }
         unstableFrames=0;
         if(beforeMove!=null){
-            boolean sameMode=beforeMove.trayMode==seen.trayMode&&Math.abs(beforeMove.scale-seen.scale)<0.001f;
+            boolean sameMode=beforeMove.trayMode==seen.trayMode&&beforeMove.topOnly==seen.topOnly&&Math.abs(beforeMove.scale-seen.scale)<0.001f;
             boolean unchanged=sameFrame(beforeMove,seen);
             boolean removed=sameMode&&(beforeMove.trayMode
                 ? !BoardObservation.remains(seen.tiles,pendingFirst)&&

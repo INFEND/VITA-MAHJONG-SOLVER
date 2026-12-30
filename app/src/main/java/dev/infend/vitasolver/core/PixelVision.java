@@ -11,10 +11,11 @@ public final class PixelVision {
         public final List<Tile> tiles,tray;
         public final float scale;
         public final int visibleCandidates;
-        public final boolean trayMode;
-        public Detection(List<Tile> tiles,float scale,int count,List<Tile> tray,boolean trayMode){
+        public final boolean trayMode, topOnly;
+        public Detection(List<Tile> tiles,float scale,int count,List<Tile> tray,boolean trayMode){this(tiles,scale,count,tray,trayMode,false);}
+        public Detection(List<Tile> tiles,float scale,int count,List<Tile> tray,boolean trayMode,boolean topOnly){
             this.tiles=List.copyOf(tiles);this.scale=scale;visibleCandidates=count;
-            this.tray=List.copyOf(tray);this.trayMode=trayMode;
+            this.tray=List.copyOf(tray);this.trayMode=trayMode;this.topOnly=topOnly;
         }
     }
     public static Detection detect(int[] px,int w,int h,float factor,String mode,int pass,TemplateLibrary templates){
@@ -22,7 +23,9 @@ public final class PixelVision {
             throw new IllegalArgumentException("Invalid frame dimensions");
         // The four-slot blue collector is a separate game mode.
         // Its already-selected tiles MUST be included in subsequent matching.
-        boolean trayMode="tray".equals(mode)||(!"classic".equals(mode)&&hasTray(px,w,h));
+        int[] brown=goldCollector(px,w,h);
+        boolean topOnly=!"classic".equals(mode)&&("collector".equals(mode)||brown!=null);
+        boolean trayMode=topOnly||"tray".equals(mode)||(!"classic".equals(mode)&&hasTray(px,w,h));
         int delta=pass==1?-20:pass==2?14:0;
         byte[] mask=new byte[w*h];
         for(int y=(int)(h*0.07f);y<(int)(h*0.92f);y++){
@@ -117,8 +120,12 @@ public final class PixelVision {
         if(trayMode) {
             List<RectCandidate> trayCandidates=new ArrayList<>();
             for(RectCandidate c:candidates) {
-                if(c.y<h*0.075f || c.y>h*0.23f)continue;
-                if(c.x<w*0.18f || c.x>w*0.82f)continue;
+                if(brown!=null){
+                    if(c.x+c.w/2<brown[0]||c.x+c.w/2>brown[2]||c.y+c.h/2<brown[1]||c.y+c.h/2>brown[3])continue;
+                }else{
+                    if(c.y<h*0.075f || c.y>h*0.23f)continue;
+                    if(c.x<w*0.18f || c.x>w*0.82f)continue;
+                }
                 if(c.w<medianW*0.48f || c.w>medianW*1.12f ||
                    c.h<medianH*0.48f || c.h>medianH*1.12f)continue;
                 trayCandidates.add(c);
@@ -130,9 +137,61 @@ public final class PixelVision {
                 else tray.add(new Tile(tray.size(),c.x,c.y,c.w,c.h,new float[S*S*4],new int[0],false));
             }
         }
-        return new Detection(result,factor,boardCandidates.size(),tray,trayMode);
+        // A filled but unreadable golden slot must not disappear from the occupancy model.
+        if(topOnly&&brown!=null){
+            int sw=(brown[2]-brown[0])/4,sh=brown[3]-brown[1];
+            for(int slot=0;slot<4;slot++){
+                int x=brown[0]+slot*sw;
+                boolean present=false;
+                for(Tile t:tray)if(t.centerX()>=x&&t.centerX()<x+sw){present=true;break;}
+                if(present)continue;
+                int bright=0,count=0;
+                for(int yy=brown[1]+sh/4;yy<brown[3]-sh/4;yy+=3)
+                    for(int xx=x+sw/5;xx<x+sw*4/5;xx+=3){
+                        int p=px[yy*w+xx];count++;
+                        if(red(p)>125&&green(p)>135&&blue(p)>145)bright++;
+                    }
+                if(count>0&&bright>count*.16f)tray.add(new Tile(tray.size(),x,brown[1],sw,sh,new float[S*S*4],new int[0],false));
+            }
+        }
+        return new Detection(result,factor,boardCandidates.size(),tray,trayMode,topOnly);
     }
 
+    /** Actual 3.23.0 red theme: a gold rectangular frame with four brown slots.
+     * Require two long horizontal gold edges and two matching vertical sides.
+     * Interior may be occupied, so its brown color alone cannot decide the mode. */
+    public static int[] goldCollector(int[] p,int w,int h){
+        int left=(int)(w*.265),right=(int)(w*.735);
+        int start=(int)(h*.085),end=(int)(h*.205);
+        int[] rows=new int[end-start+1];int count=0;
+        for(int y=start;y<=end;y++){
+            int hits=0;
+            for(int k=0;k<15;k++){
+                int x=(int)(w*(.30+.40*k/14.0));
+                if(gold(p[y*w+x]))hits++;
+            }
+            if(hits>=13)rows[count++]=y;
+        }
+        for(int i=0;i<count;i++)for(int j=count-1;j>i;j--){
+            int top=rows[i],bottom=rows[j],gap=bottom-top;
+            if(gap<h*.045||gap>h*.085)continue;
+            int sideHits=0;
+            for(int k=1;k<=7;k++){
+                int y=top+gap*k/8;
+                boolean a=false,b=false;
+                for(int dx=-(int)(w*.012);dx<=(int)(w*.012);dx+=Math.max(1,w/500)){
+                    a|=gold(p[y*w+left+dx]);b|=gold(p[y*w+right+dx]);
+                }
+                if(a&&b)sideHits++;
+            }
+            if(sideHits>=5)return new int[]{(int)(w*.278),top+Math.max(3,w/100),(int)(w*.722),bottom-Math.max(3,w/100)};
+        }
+        return null;
+    }
+    private static boolean gold(int c){
+        int r=red(c),g=green(c),b=blue(c);
+        return r>=125&&g>=65&&g<=160&&r-g>=35&&g-b>=25&&b<95;
+    }
     /** The blue tray occupies the screen's upper center; not present in classic Mahjong. */
     private static boolean hasTray(int[] pixels,int width,int height) {
         int matched=0,examined=0;

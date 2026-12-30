@@ -121,7 +121,8 @@ public final class MahjongSolver {
         int nodes;
         final long deadline=System.nanoTime()+140_000_000L;
         Search(List<Tile> tiles,float tolerance){this(tiles,tolerance,true);}
-        Search(List<Tile> tiles,float tolerance,boolean pairEdges) {
+        Search(List<Tile> tiles,float tolerance,boolean pairEdges){this(tiles,tolerance,pairEdges,false);}
+        Search(List<Tile> tiles,float tolerance,boolean pairEdges,boolean topOnly) {
             this.tiles=tiles;
             int n=tiles.size();
             limit=n<=24?n/2:6;
@@ -134,7 +135,7 @@ public final class MahjongSolver {
                     if(i==j)continue;
                     Tile b=tiles.get(j);
                     if(covers(a,b.id)){above[i].set(j);continue;}
-                    if(covers(b,a.id))continue;
+                    if(covers(b,a.id)||topOnly)continue;
                     double dy=Math.abs(a.centerY()-b.centerY());
                     double dx=b.centerX()-a.centerX(),step=(a.width+b.width)*0.5;
                     if(dy>Math.min(a.height,b.height)*0.44)continue;
@@ -324,14 +325,14 @@ public final class MahjongSolver {
         final int budget;
         int nodes=0;
         TrayPlan best;
-        TraySearch(List<Tile> tray,List<Tile> board,float tolerance){
+        TraySearch(List<Tile> tray,List<Tile> board,float tolerance,boolean topOnly){
             this.board=board;all=new ArrayList<>(board);all.addAll(tray);
             initial=tray.size();
             boolean completeCandidate=board.size()<=24&&(board.size()+tray.size())%2==0&&
                 all.stream().allMatch(t->t.tappable&&distance(t.signature,t.signature)<=tolerance);
             maxDepth=completeCandidate?board.size():Math.min(board.size(),8);
             budget=completeCandidate?12000:3500;
-            graph=new Search(board,tolerance,false);
+            graph=new Search(board,tolerance,false,topOnly);
             d=new float[all.size()][all.size()];
             for(int i=0;i<all.size();i++)for(int j=0;j<i;j++)
                 d[i][j]=d[j][i]=i<board.size()?graph.distances[i][j]:pairDistance(all.get(i),all.get(j));
@@ -388,19 +389,44 @@ public final class MahjongSolver {
             }
         }
     }
-    public static TrayPlan findTrayPlan(List<Tile> tray,List<Tile> board,float tolerance,Set<String> banned){
+    public static TrayPlan findTrayPlan(List<Tile> tray,List<Tile> board,float tolerance,Set<String> banned){return findTrayPlan(tray,board,tolerance,banned,false);}
+    public static TrayPlan findTrayPlan(List<Tile> tray,List<Tile> board,float tolerance,Set<String> banned,boolean topOnly){
         if(board.isEmpty()||tray.size()>=4)return null;
         // An unreadable occupied slot cannot safely be treated as a known symbol.
         if(tray.stream().anyMatch(t->!t.tappable||distance(t.signature,t.signature)>.24f))return null;
         float limit=Math.min(tolerance,0.24f);
-        TraySearch s=new TraySearch(tray,board,limit);
+        // On the observed golden collector, fully exposed faces can be tested
+        // independently of same-row neighbors. A verified direct match is preferred.
+        if(topOnly){
+            TrayPlan direct=null;
+            for(Tile t:board){
+                if(!isCollectorFree(t,board)||banned.contains("C:"+t.id))continue;
+                for(Tile held:tray){
+                    float d=pairDistance(t,held);
+                    if(d<=limit&&(direct==null||d<direct.distance))direct=new TrayPlan(t,1,1,d);
+                }
+            }
+            if(direct!=null)return direct;
+            if(tray.size()<=2){
+                for(Tile t:board){
+                    if(!isCollectorFree(t,board)||banned.contains("C:"+t.id))continue;
+                    for(Tile other:board){
+                        if(t.id==other.id||!isCollectorFree(other,board))continue;
+                        float d=pairDistance(t,other);
+                        if(d<=Math.min(limit,.20f)&&(direct==null||d<direct.distance))direct=new TrayPlan(t,1,2,d);
+                    }
+                }
+                if(direct!=null)return direct;
+            }
+        }
+        TraySearch s=new TraySearch(tray,board,limit,topOnly);
         List<Integer> held=new ArrayList<>();
         for(int i=0;i<tray.size();i++)held.add(board.size()+i);
         s.visit(s.graph.all(),held,-1,0,0,0,limit,banned);
         // A direct existing-tray match is safe even if the bounded search timed out.
         if(s.best==null){
             for(Tile t:board){
-                if(!isFree(t,board)||banned.contains("C:"+t.id))continue;
+                if(!(topOnly?isCollectorFree(t,board):isFree(t,board))||banned.contains("C:"+t.id))continue;
                 for(Tile stored:tray){
                     float dist=pairDistance(t,stored);
                     if(dist<=limit&&(s.best==null||dist<s.best.distance))
@@ -410,7 +436,7 @@ public final class MahjongSolver {
         }
         // If matrix preparation or search used the deadline, still permit a verified
         // immediate pair, but only when a second slot remains available.
-        if(s.best==null&&tray.size()<=2){
+        if(s.best==null&&tray.size()<=2&&!topOnly){
             Move pair=findMove(board,Math.min(limit,.20f),Set.of());
             if(pair!=null&&!banned.contains("C:"+pair.first.id))
                 s.best=new TrayPlan(pair.first,1,2,pair.distance);
@@ -420,6 +446,11 @@ public final class MahjongSolver {
         return s.best;
     }
 
+    public static boolean isCollectorFree(Tile t,List<Tile> board){
+        if(!t.tappable)return false;
+        for(Tile n:board)if(n.id!=t.id&&covers(t,n.id))return false;
+        return true;
+    }
     public static String pairKey(Tile a,Tile b) {
         int lo=Math.min(a.id,b.id),hi=Math.max(a.id,b.id);
         return lo+":"+hi;
