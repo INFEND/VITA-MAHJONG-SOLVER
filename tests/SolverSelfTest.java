@@ -131,7 +131,23 @@ public class SolverSelfTest {
         require(refs.identify(new float[s1.length]).isEmpty(),"Unknown stays unknown");
         boolean rejected=false;try{TemplateLibrary.load(new java.io.ByteArrayInputStream("wrong".getBytes()));}catch(java.io.IOException e){rejected=true;}
         require(rejected,"Reject invalid template pack");
-        System.out.println("SolverSelfTest: passed reference descriptors, layer model and previous regressions");
+        require(BoardObservation.trayTransition(List.of(),List.of(tile(20,400,0)),top1,.2f),"Empty tray accepts exact new tile");
+        require(BoardObservation.trayTransition(List.of(tile(20,400,0)),List.of(),top1,.2f),"Matched tray clears");
+        require(!BoardObservation.trayTransition(List.of(),List.of(tile(20,400,1)),top1,.2f),"Wrong tray face rejected");
+        require(!BoardObservation.trayTransition(List.of(tile(20,400,0)),List.of(tile(21,400,0)),top1,.2f),"Unchanged tray rejected");
+        // The same real detector used by Android runs on an artificial ARGB screen.
+        int W=500,H=900;int[] pixels=new int[W*H];Arrays.fill(pixels,0xff284b35);
+        for(int k=0;k<4;k++){
+            int x=80+(k%2)*140,y=300+(k/2)*140;
+            for(int yy=y;yy<y+80;yy++)for(int xx=x;xx<x+60;xx++)pixels[yy*W+xx]=0xfff4eedc;
+            for(int yy=y+20;yy<y+60;yy++)for(int xx=x+24;xx<x+36;xx++)pixels[yy*W+xx]=0xff302010;
+        }
+        var frame=dev.infend.vitasolver.core.PixelVision.detect(pixels,W,H,1f,"classic",0,TemplateLibrary.empty());
+        require(!frame.trayMode&&frame.tiles.size()==4,"Actual pixel pipeline finds four synthetic tiles");
+        require(MahjongSolver.findMove(frame.tiles,.2f,Set.of())!=null,"Pixel pipeline produces a playable pair");
+        var empty=dev.infend.vitasolver.core.PixelVision.detect(new int[W*H],W,H,1f,"classic",0,TemplateLibrary.empty());
+        require(empty.tiles.isEmpty(),"No moves on blank screen");
+        System.out.println("SolverSelfTest: passed actual pixel pipeline, tray transition, reference and previous regressions");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }

@@ -33,14 +33,47 @@ public final class BoardObservation {
     }
     public static boolean same(List<Tile> a,List<Tile> b){
         if(a.size()!=b.size())return false;
-        for(Tile t:a)if(!remains(b,t))return false;
-        for(Tile t:b)if(!remains(a,t))return false;
+        boolean[] used=new boolean[b.size()];
+        for(Tile t:a){
+            int best=-1;double min=Double.MAX_VALUE;
+            for(int i=0;i<b.size();i++){
+                Tile n=b.get(i);if(used[i]||!sameFace(t,n))continue;
+                if(n.width<t.width*.75f||n.width>t.width*1.30f||n.height<t.height*.75f||n.height>t.height*1.30f)continue;
+                double dx=Math.abs(n.centerX()-t.centerX()),dy=Math.abs(n.centerY()-t.centerY());
+                if(dx>Math.max(3,t.width*.15f)||dy>Math.max(3,t.height*.15f))continue;
+                double score=dx*dx+dy*dy;if(score<min){min=score;best=i;}
+            }
+            if(best<0)return false;used[best]=true;
+        }
         return true;
     }
     /** ID-based exclusions remain valid only when IDs still point to the same tiles. */
     public static boolean sameIds(List<Tile> a,List<Tile> b){
         if(a.size()!=b.size())return false;
         for(Tile t:a){Tile n=at(b,t);if(n==null||n.id!=t.id||!sameFace(t,n))return false;}
+        return true;
+    }
+    /** Verify a single collector tap by multiset, independent of tray slot shifts. */
+    public static boolean trayTransition(List<Tile> before,List<Tile> after,Tile tapped,float tolerance){
+        if(before.size()>3||after.size()>3)return false;
+        java.util.ArrayList<Tile> expected=new java.util.ArrayList<>(before);
+        int match=-1;float nearest=Math.min(.24f,tolerance);
+        for(int i=0;i<expected.size();i++){
+            float d=MahjongSolver.pairDistance(tapped,expected.get(i));
+            if(d<=nearest){nearest=d;match=i;}
+        }
+        if(match>=0)expected.remove(match);else expected.add(tapped);
+        if(expected.size()!=after.size())return false;
+        boolean[] used=new boolean[after.size()];
+        for(Tile tile:expected){
+            int best=-1;float d0=Math.min(.24f,tolerance);
+            for(int i=0;i<after.size();i++){
+                if(used[i])continue;
+                float d=MahjongSolver.pairDistance(tile,after.get(i));
+                if(d<=d0){d0=d;best=i;}
+            }
+            if(best<0)return false;used[best]=true;
+        }
         return true;
     }
     public static boolean pairRemoved(List<Tile> now,Tile first,Tile second){

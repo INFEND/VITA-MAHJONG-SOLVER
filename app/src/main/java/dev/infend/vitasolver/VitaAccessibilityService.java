@@ -85,6 +85,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         resetObservation();
         handler.removeCallbacks(tick);
         prefs().edit().putBoolean("running",false).apply();
+        DiagnosticSnapshot.reason(text);
         publish(this,text);if(overlay!=null)overlay.update();
     }
     public void toggle(){
@@ -115,6 +116,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         final long captureGeneration=generation;
         final String selectedMode=prefs().getString("game_mode","auto");
         final int capturePass=visionPass;
+        final boolean diagnostic=prefs().getBoolean("diagnostic_capture",false);
         try{
             takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
                 @Override public void onSuccess(ScreenshotResult shot){
@@ -126,6 +128,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
                     }catch(Exception ex){publish(VitaAccessibilityService.this,"Ошибка чтения кадра: "+ex.getMessage());}
                     finally{hardware.close();}
                     if(frame==null){busy=false;handler.postDelayed(tick,1100);return;}
+                    if(captureGeneration!=generation||!gameForeground()||!prefs().getBoolean("running",false)){frame.recycle();busy=false;kick();return;}
                     final Bitmap captured=frame;
                     // Screenshot analysis is off the UI thread.
                     new Thread(()->{
@@ -135,9 +138,12 @@ public final class VitaAccessibilityService extends AccessibilityService {
                             handler.post(()->{busy=false;publish(VitaAccessibilityService.this,"Ошибка распознавания: "+err.getMessage());handler.postDelayed(tick,1500);});
                             captured.recycle();return;
                         }
+                        final Bitmap debug=diagnostic?captured.copy(Bitmap.Config.ARGB_8888,false):null;
                         captured.recycle();
                         handler.post(()->{
-                            if(captureGeneration!=generation){busy=false;kick();return;}
+                            if(captureGeneration!=generation||!gameForeground()){if(debug!=null)debug.recycle();busy=false;kick();return;}
+                            if(debug!=null&&prefs().getBoolean("diagnostic_capture",false))DiagnosticSnapshot.record(debug,detected,capturePass,selectedMode);
+                            else if(debug!=null)debug.recycle();
                             onDetection(detected);
                         });
                     },"vita-vision").start();
@@ -219,7 +225,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
             boolean unchanged=sameFrame(beforeMove,seen);
             boolean removed=sameMode&&(beforeMove.trayMode
                 ? !BoardObservation.remains(seen.tiles,pendingFirst)&&
-                    !BoardObservation.same(beforeMove.tray,seen.tray)
+                    BoardObservation.trayTransition(beforeMove.tray,seen.tray,pendingFirst,prefs().getInt("tolerance",28)/100f)
                 : BoardObservation.pairRemoved(seen.tiles,pendingFirst,pendingSecond));
             if(removed){
                 banned.clear();failures=0;noMoveFrames=0;recoveryAttempts=0;

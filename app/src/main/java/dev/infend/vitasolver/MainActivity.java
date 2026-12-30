@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private Button runButton;
     private TextView templateStatus;
-    private static final int IMPORT_TEMPLATES=9041;
+    private static final int IMPORT_TEMPLATES=9041,EXPORT_DIAGNOSTIC=9042;
     private boolean foreground;
 
     @Override public void onCreate(Bundle state){
@@ -164,6 +164,19 @@ public final class MainActivity extends Activity {
             catch(java.io.IOException e){new AlertDialog.Builder(this).setMessage(e.getMessage()).setPositiveButton("ОК",null).show();}
         });
         spaced(refs,label("722 эталона Vita Mahjong 3.23.0 встроены. Ручной импорт не требуется; можно подключить собственный TSV.",11,MUTED,false),8);
+        LinearLayout diag=panel();spaced(root,diag,16);
+        spaced(diag,label("ДИАГНОСТИКА",12,CYAN,true),0);
+        toggle(diag,"Хранить последний кадр игры в памяти","diagnostic_capture",false);
+        spaced(diag,label("По умолчанию отключено. Кадр не отправляется автоматически. ZIP содержит снимок и координаты распознанных плиток.",11,MUTED,false),8);
+        Button export=button("СОХРАНИТЬ ДИАГНОСТИКУ ZIP");spaced(diag,export,8);
+        export.setOnClickListener(v->{
+            if(!DiagnosticSnapshot.available()){
+                new AlertDialog.Builder(this).setMessage("Включи диагностику, запусти автоигру на проблемном уровне и вернись сюда.").setPositiveButton("ОК",null).show();return;
+            }
+            if(prefs().getBoolean("running",false)&&VitaAccessibilityService.enabled())VitaAccessibilityService.toggleRunning();
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"VITA-diagnostic.zip"),EXPORT_DIAGNOSTIC);
+        });
+        Button clear=button("ОЧИСТИТЬ КАДР");spaced(diag,clear,8);clear.setOnClickListener(v->DiagnosticSnapshot.clear());
         LinearLayout ota=panel();spaced(root,ota,16);
         spaced(ota,label("ОБНОВЛЕНИЯ · OTA",12,CYAN,true),0);
         spaced(ota,label("GitHub Releases · постоянная подпись · SHA-256",12,MUTED,false),8);
@@ -174,7 +187,17 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request!=IMPORT_TEMPLATES||result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        if(request==EXPORT_DIAGNOSTIC){
+            Uri dest=data.getData();
+            new Thread(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(dest,"wt")){
+                    if(out==null)throw new java.io.IOException("Не удалось открыть файл");
+                    DiagnosticSnapshot.export(out);ui.post(()->android.widget.Toast.makeText(this,"Диагностика сохранена",android.widget.Toast.LENGTH_SHORT).show());
+                }catch(Exception e){ui.post(()->new AlertDialog.Builder(this).setMessage(e.getMessage()).setPositiveButton("ОК",null).show());}
+            },"vita-diagnostic-export").start();return;
+        }
+        if(request!=IMPORT_TEMPLATES)return;
         Uri uri=data.getData();
         new Thread(()->{
             try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
@@ -191,7 +214,10 @@ public final class MainActivity extends Activity {
     private void toggle(LinearLayout box,String title,String pref,boolean def){
         Switch sw=new Switch(this);sw.setText(title);sw.setTextColor(FG);sw.setTextSize(13);
         sw.setChecked(prefs().getBoolean(pref,def));
-        sw.setOnCheckedChangeListener((CompoundButton b,boolean value)->prefs().edit().putBoolean(pref,value).apply());
+        sw.setOnCheckedChangeListener((CompoundButton b,boolean value)->{
+            prefs().edit().putBoolean(pref,value).apply();
+            if("diagnostic_capture".equals(pref)&&!value)DiagnosticSnapshot.clear();
+        });
         spaced(box,sw,12);
     }
     private void checkUpdate(){
