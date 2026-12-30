@@ -51,7 +51,7 @@ public final class TileVision {
         }
         int[] queue=new int[w*h];
         List<RectCandidate> candidates=new ArrayList<>();
-        int minDim=Math.max(18,w/32),maxDim=Math.max(120,w/4);
+        int minDim=Math.max(15,w/45),maxDim=Math.max(120,w/4);
         for(int y=0;y<h;y++) for(int x=0;x<w;x++) {
             int idx=y*w+x;
             if(mask[idx]!=1)continue;
@@ -77,13 +77,13 @@ public final class TileVision {
         List<RectCandidate> boardCandidates=new ArrayList<>();
         for(RectCandidate c:candidates)
             if(c.y>h*(trayMode?0.235f:0.13f) && c.y+c.h<h*0.91f)boardCandidates.add(c);
-        if(boardCandidates.isEmpty())
-            return new Detection(Collections.emptyList(),factor,0,Collections.emptyList(),trayMode);
+        if(boardCandidates.isEmpty()&&!trayMode)
+            return new Detection(Collections.emptyList(),factor,0,Collections.emptyList(),false);
 
         List<Integer> widths=new ArrayList<>(),heights=new ArrayList<>();
         for(RectCandidate c:boardCandidates){widths.add(c.w);heights.add(c.h);}
         Collections.sort(widths);Collections.sort(heights);
-        int medianW=widths.get(widths.size()/2),medianH=heights.get(heights.size()/2);
+        int medianW=widths.isEmpty()?Math.max(20,w/10):widths.get(widths.size()/2),medianH=heights.isEmpty()?Math.max(24,w/8):heights.get(heights.size()/2);
         List<RectCandidate> selected=new ArrayList<>();
         for(RectCandidate c:boardCandidates){
             if(c.w<medianW*0.70||c.w>medianW*1.35||c.h<medianH*0.70||c.h>medianH*1.35)continue;
@@ -96,7 +96,8 @@ public final class TileVision {
             for(Tile t:result)if(Math.abs(t.centerX()-(c.x+c.w/2))<c.w*0.3 && Math.abs(t.centerY()-(c.y+c.h/2))<c.h*0.3){duplicate=true;break;}
             if(duplicate)continue;
             float[] signature=signature(px,w,h,c);
-            result.add(new Tile(result.size(),c.x,c.y,c.w,c.h,signature));
+            if(hasSymbol(signature))result.add(new Tile(result.size(),c.x,c.y,c.w,c.h,signature));
+            else result.add(new Tile(result.size(),c.x,c.y,c.w,c.h,new float[signature.length]));
         }
         List<Tile> tray=new ArrayList<>();
         if(trayMode) {
@@ -109,8 +110,10 @@ public final class TileVision {
                 trayCandidates.add(c);
             }
             trayCandidates.sort(Comparator.comparingInt(c->c.x));
-            for(RectCandidate c:trayCandidates)
-                tray.add(new Tile(tray.size(),c.x,c.y,c.w,c.h,signature(px,w,h,c)));
+            for(RectCandidate c:trayCandidates){
+                float[] sig=signature(px,w,h,c);
+                if(hasSymbol(sig))tray.add(new Tile(tray.size(),c.x,c.y,c.w,c.h,sig));
+            }
         }
         return new Detection(result,factor,boardCandidates.size(),tray,trayMode);
     }
@@ -152,6 +155,14 @@ public final class TileVision {
         return out;
     }
 
+    // Blank tiles are still retained as board blockers, but cannot form a match.
+    // Reject near-empty crops and uniform solid blocks as tray entries.
+    private static boolean hasSymbol(float[] signature){
+        int ink=0;
+        for(int i=0;i<signature.length;i+=4)
+            if(Math.max(Math.max(signature[i],signature[i+1]),Math.max(signature[i+2],signature[i+3]))>0.12f)ink++;
+        return ink>=4&&ink<signature.length/4*0.90f;
+    }
     private static final class RectCandidate {
         final int x,y,w,h,area;
         RectCandidate(int x,int y,int w,int h,int area){this.x=x;this.y=y;this.w=w;this.h=h;this.area=area;}

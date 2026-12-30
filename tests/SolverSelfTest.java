@@ -47,7 +47,17 @@ public class SolverSelfTest {
         var unlock=MahjongSolver.findTrayBridge(List.of(),bridge,0.2f,Set.of());
         require(unlock!=null&&unlock.first.id==0&&unlock.second.id==1,"Tray bridge releases partner");
         require(MahjongSolver.findTrayBridge(List.of(held,held),bridge,0.2f,Set.of())==null,"No risky tray bridge");
-        System.out.println("SolverSelfTest: passed greedy-trap and tray safety regressions");
+        // The collector can resolve a line whose exposed end tiles differ.
+        var collector=MahjongSolver.findTrayPlan(List.of(),line,0.2f,Set.of());
+        require(collector!=null&&collector.cleared>=1,"Collector searches beyond immediate pairs");
+        require(MahjongSolver.findTrayPlan(List.of(),line,0.2f,Set.of("C:0","C:3"))==null,
+            "Failed first taps are excluded");
+        List<Tile> almostFull=List.of(tile(100,0,2),tile(101,0,3),tile(102,0,4));
+        require(MahjongSolver.findTrayPlan(almostFull,line,0.2f,Set.of())==null,"No unmatched fourth tile");
+        var rescue=MahjongSolver.findTrayPlan(List.of(tile(100,0,0),tile(101,0,3),tile(102,0,4)),line,0.2f,Set.of());
+        require(rescue!=null&&rescue.target.id==0,"Existing match can rescue a nearly full tray");
+        require(MahjongSolver.findTrayPlan(List.of(),List.of(tile(0,0,0)),0.2f,Set.of())==null,"No blind single");
+        System.out.println("SolverSelfTest: passed visible-board and collector planning regressions");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }

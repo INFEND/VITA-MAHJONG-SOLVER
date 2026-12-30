@@ -145,18 +145,31 @@ public final class VitaAccessibilityService extends AccessibilityService {
         }else{banned.clear();failures=0;noMoveFrames=0;}
         lastBoard=board;lastCount=tiles.size();
         float threshold=prefs().getInt("tolerance",28)/100f;
-        MahjongSolver.Move storedMatch=seen.trayMode
-            ?MahjongSolver.findTrayMatch(seen.tray,tiles,Math.min(threshold,0.24f),banned)
-            :null;
-        MahjongSolver.Move move=storedMatch!=null ? storedMatch
-            : (seen.trayMode && seen.tray.size()>=3
-                ?null:MahjongSolver.findMove(tiles,threshold,banned));
-        boolean bridge=false;
-        if(move==null&&seen.trayMode){
-            move=MahjongSolver.findTrayBridge(seen.tray,tiles,threshold,banned);
-            bridge=move!=null;
-        }
-        if(move==null){
+        // Planning can be CPU-intensive; never block Accessibility's main thread.
+        busy=true;
+        final long planningGeneration=generation;
+        final java.util.Set<String> rejected=new java.util.HashSet<>(banned);
+        new Thread(()->{
+            try{
+                MahjongSolver.TrayPlan plan=seen.trayMode
+                    ?MahjongSolver.findTrayPlan(seen.tray,tiles,threshold,rejected):null;
+                MahjongSolver.Move pair=seen.trayMode?null:MahjongSolver.findMove(tiles,threshold,rejected);
+                handler.post(()->{
+                    busy=false;
+                    if(planningGeneration!=generation||!prefs().getBoolean("running",false)||!gameForeground()){
+                        kick();return;
+                    }
+                    executePlan(seen,pair,plan);
+                });
+            }catch(RuntimeException ex){
+                handler.post(()->{busy=false;if(planningGeneration==generation)stop("Ошибка расчёта: "+ex.getMessage());else kick();});
+            }
+        },"vita-plan").start();
+    }
+
+    private void executePlan(TileVision.Detection seen,MahjongSolver.Move move,MahjongSolver.TrayPlan plan){
+        List<Tile> tiles=seen.tiles;
+        if(move==null&&plan==null){
             if(tiles.isEmpty() && prefs().getBoolean("auto_next",true) && clickNextLevel()){
                 publish(this,"Продолжаю прохождение");handler.postDelayed(tick,1600);return;
             }
@@ -167,24 +180,21 @@ public final class VitaAccessibilityService extends AccessibilityService {
             return;
         }
         noMoveFrames=0;
-        boolean fromTray=storedMatch!=null;
-        if(bridge)banned.add("B:"+move.first.id);
-        else if(fromTray)banned.add("T:"+move.first.id+":"+move.second.id);
-        else banned.add(MahjongSolver.pairKey(move.first,move.second));
-        publish(this,"Ход "+(++iterations)+" · "+(seen.trayMode?"лоток "+seen.tray.size()+"/4":"поле")+
-            " · плиток: "+tiles.size()+" · сходство: "+Math.round((1-move.distance)*100)+"%");
         busy=true;
         final int delay=prefs().getInt("tap_delay",280);
         final long actionGeneration=generation;
-        final Tile first=move.first,second=move.second;
-        if(seen.trayMode) {
-            // After EVERY tap re-read the tray and the board: the other tile may move.
-            Tile target=fromTray?move.second:move.first;
+        if(seen.trayMode){
+            Tile target=plan.target;
+            banned.add("C:"+target.id);
+            publish(this,"Ход "+(++iterations)+" · лоток "+seen.tray.size()+"/4 · прогноз пар: "+plan.cleared);
             tap(target.centerX()/seen.scale,target.centerY()/seen.scale,()->{
-                busy=false;lastAction=System.currentTimeMillis();
-                handler.postDelayed(tick,Math.max(400,delay));
+                busy=false;lastAction=System.currentTimeMillis();handler.postDelayed(tick,Math.max(400,delay));
             });
+            return;
         }else{
+            banned.add(MahjongSolver.pairKey(move.first,move.second));
+            final Tile first=move.first,second=move.second;
+            publish(this,"Ход "+(++iterations)+" · поле · плиток: "+tiles.size()+" · сходство: "+Math.round((1-move.distance)*100)+"%");
             tap(first.centerX()/seen.scale,first.centerY()/seen.scale,()->
                 handler.postDelayed(()->{
                     if(actionGeneration!=generation||!gameForeground()||!prefs().getBoolean("running",false)){

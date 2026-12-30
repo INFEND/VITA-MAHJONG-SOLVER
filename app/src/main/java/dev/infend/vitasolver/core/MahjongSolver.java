@@ -193,6 +193,108 @@ public final class MahjongSolver {
         return best;
     }
 
+    /** A planned single tap in the four-slot pair collector.
+     * Unmatched first taps are allowed only when the visible simulation proves
+     * at least one pair can be cleared without filling the collector. */
+    public static final class TrayPlan {
+        public final Tile target;
+        public final int cleared, taps;
+        public final float distance;
+        TrayPlan(Tile t,int cleared,int taps,float distance){
+            target=t;this.cleared=cleared;this.taps=taps;this.distance=distance;
+        }
+    }
+    private static final class TraySearch {
+        final Search graph;
+        final List<Tile> board;
+        final List<Tile> all;
+        final float[][] d;
+        final int initial;
+        final int maxDepth;
+        final long deadline=System.nanoTime()+120_000_000L;
+        final Set<String> visited=new HashSet<>();
+        int nodes=0;
+        TrayPlan best;
+        TraySearch(List<Tile> tray,List<Tile> board,float tolerance){
+            this.board=board;all=new ArrayList<>(board);all.addAll(tray);
+            initial=tray.size();maxDepth=Math.min(board.size(),8);
+            graph=new Search(board,tolerance);
+            d=new float[all.size()][all.size()];
+            for(int i=0;i<all.size();i++)for(int j=0;j<i;j++)
+                d[i][j]=d[j][i]=distance(all.get(i).signature,all.get(j).signature);
+        }
+        void visit(BitSet live,List<Integer> held,int first,int taps,int cleared,float worst,float tolerance,Set<String> banned){
+            if(nodes++>=3500||System.nanoTime()>=deadline)return;
+            if(first>=0&&cleared>0&&held.size()<=initial){
+                TrayPlan plan=new TrayPlan(board.get(first),cleared,taps,worst);
+                if(best==null||plan.cleared>best.cleared||
+                    (plan.cleared==best.cleared&&(plan.taps<best.taps||
+                    (plan.taps==best.taps&&plan.distance<best.distance))))best=plan;
+            }
+            if(taps>=maxDepth||live.isEmpty()||held.size()>=4)return;
+            if(best!=null&&cleared+(held.size()+Math.min(live.cardinality(),maxDepth-taps))/2<best.cleared)return;
+            String key=first+":"+live+":"+held;
+            if(!visited.add(key))return;
+            List<int[]> options=new ArrayList<>();
+            for(int i=live.nextSetBit(0);i>=0;i=live.nextSetBit(i+1)){
+                if(!graph.free(i,live))continue;
+                if(first<0&&banned.contains("C:"+board.get(i).id))continue;
+                int match=-1;
+                float nearest=tolerance;
+                for(int k=0;k<held.size();k++){
+                    float v=d[i][held.get(k)];
+                    if(v<=nearest){nearest=v;match=k;}
+                }
+                if(match<0&&held.size()>=3)continue;
+                // Prefer direct matches and tiles with another recognizable face
+                // anywhere in the known board. No blind fill for unique faces.
+                boolean partner=match>=0;
+                if(!partner){
+                    for(int j=live.nextSetBit(0);j>=0;j=live.nextSetBit(j+1))
+                        if(j!=i&&d[i][j]<=tolerance){partner=true;break;}
+                }
+                if(!partner)continue;
+                int priority=match>=0?100:0;
+                if(match>=0)priority+=(int)((1-nearest)*20);
+                else for(int j=live.nextSetBit(0);j>=0;j=live.nextSetBit(j+1))
+                    if(j!=i&&graph.free(j,live)&&d[i][j]<=tolerance){priority+=30;break;}
+                options.add(new int[]{i,match,priority});
+            }
+            options.sort((a,b)->Integer.compare(b[2],a[2]));
+            int width=live.cardinality()<=18?options.size():Math.min(16,options.size());
+            for(int k=0;k<width;k++){
+                if(nodes>=3500||System.nanoTime()>=deadline)break;
+                int[] op=options.get(k);int i=op[0],m=op[1];
+                List<Integer> nextHeld=new ArrayList<>(held);
+                float nextWorst=worst;
+                if(m>=0){nextWorst=Math.max(worst,d[i][held.get(m)]);nextHeld.remove(m);}
+                else nextHeld.add(i);
+                BitSet next=(BitSet)live.clone();next.clear(i);
+                visit(next,nextHeld,first<0?i:first,taps+1,cleared+(m>=0?1:0),nextWorst,tolerance,banned);
+            }
+        }
+    }
+    public static TrayPlan findTrayPlan(List<Tile> tray,List<Tile> board,float tolerance,Set<String> banned){
+        if(board.isEmpty()||tray.size()>=4)return null;
+        float limit=Math.min(tolerance,0.24f);
+        TraySearch s=new TraySearch(tray,board,limit);
+        List<Integer> held=new ArrayList<>();
+        for(int i=0;i<tray.size();i++)held.add(board.size()+i);
+        s.visit(s.graph.all(),held,-1,0,0,0,limit,banned);
+        // A direct existing-tray match is safe even if the bounded search timed out.
+        if(s.best==null){
+            for(Tile t:board){
+                if(!isFree(t,board)||banned.contains("C:"+t.id))continue;
+                for(Tile stored:tray){
+                    float dist=distance(t.signature,stored.signature);
+                    if(dist<=limit&&(s.best==null||dist<s.best.distance))
+                        s.best=new TrayPlan(t,1,1,dist);
+                }
+            }
+        }
+        return s.best;
+    }
+
     public static String pairKey(Tile a,Tile b) {
         int lo=Math.min(a.id,b.id),hi=Math.max(a.id,b.id);
         return lo+":"+hi;
