@@ -7,7 +7,7 @@ import java.util.List;
 public final class BoardObservation {
     private BoardObservation(){}
     public static boolean sameFace(Tile a,Tile b){
-        if(a.signature.length!=b.signature.length)return false;
+        if(a.tappable!=b.tappable||a.signature.length!=b.signature.length)return false;
         // Unknown blank faces can be tracked geometrically but not matched for play.
         float inkA=0,inkB=0;
         for(int i=0;i<a.signature.length;i++){inkA+=a.signature[i];inkB+=b.signature[i];}

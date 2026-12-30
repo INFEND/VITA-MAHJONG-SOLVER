@@ -76,7 +76,22 @@ public class SolverSelfTest {
         require(MahjongSolver.distance(glyph,shifted)<0.20f,"One-pixel glyph translation is tolerated");
         require(MahjongSolver.distance(glyph,other)>0.5f,"Distinct color channels must not match");
         require(MahjongSolver.distance(new float[glyph.length],new float[glyph.length])==1f,"Blank glyphs rejected");
-        System.out.println("SolverSelfTest: passed glyph alignment and board/collector regressions");
+        // Explicitly modeled upper faces must be removed before lower faces.
+        Tile top1=tile(10,0,0),top2=tile(11,200,0);
+        Tile low1=new Tile(12,0,100,50,64,tile(12,0,1).signature,new int[]{10},true);
+        Tile low2=new Tile(13,200,100,50,64,tile(13,200,1).signature,new int[]{11},true);
+        List<Tile> stacked=List.of(low1,low2,top1,top2);
+        require(!MahjongSolver.isFree(low1,stacked),"Upper layer blocks lower");
+        require(MahjongSolver.isFree(low1,List.of(low1,low2,top2)),"Removing upper layer releases lower");
+        var stackedPlan=MahjongSolver.solveComplete(stacked,0.2f,1000,1000);
+        require(stackedPlan.status==MahjongSolver.SolveStatus.SOLVED&&stackedPlan.moves.size()==2,"Solve explicitly modeled stack");
+        require(MahjongSolver.pairKey(stackedPlan.moves.get(0).first,stackedPlan.moves.get(0).second).equals("10:11"),"Top pair first");
+        require(MahjongSolver.solveComplete(line,0.2f,1000,1000).status==MahjongSolver.SolveStatus.UNSOLVABLE,"Known dead end distinct from timeout");
+        require(MahjongSolver.solveComplete(stacked,0.2f,1,1000).status==MahjongSolver.SolveStatus.INCOMPLETE,"Budget exhaustion not unsolvable");
+        Tile partial=new Tile(14,50,100,50,64,new float[40],new int[0],false);
+        require(!MahjongSolver.isFree(partial,List.of(partial)),"Partial face cannot be tapped");
+        require(MahjongSolver.solveComplete(List.of(partial,top1),0.2f,1000,1000).status==MahjongSolver.SolveStatus.INCOMPLETE,"Unknown face cannot prove full solution");
+        System.out.println("SolverSelfTest: passed explicit layer, search status and previous regressions");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }

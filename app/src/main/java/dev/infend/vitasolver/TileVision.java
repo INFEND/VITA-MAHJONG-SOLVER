@@ -54,6 +54,7 @@ public final class TileVision {
         }
         int[] queue=new int[w*h];
         List<RectCandidate> candidates=new ArrayList<>();
+        List<RectCandidate> fragments=new ArrayList<>();
         int minDim=Math.max(15,w/45),maxDim=Math.max(120,w/4);
         for(int y=0;y<h;y++) for(int x=0;x<w;x++) {
             int idx=y*w+x;
@@ -70,8 +71,11 @@ public final class TileVision {
                 if(yy+1<h){int n=t+w;if(mask[n]==1){mask[n]=2;queue[tail++]=n;}}
             }
             int tw=maxX-minX+1,th=maxY-minY+1;
-            if(tw<minDim||th<minDim||tw>maxDim||th>maxDim*1.5)continue;
-            if((float)tw/th<0.50||(float)tw/th>1.40)continue;
+            if(tw>maxDim||th>maxDim*1.5)continue;
+            if(tw<minDim||th<minDim||(float)tw/th<0.50||(float)tw/th>1.40){
+                if(tw>=6&&th>=6&&tail>=tw*th*0.6f)fragments.add(new RectCandidate(minX,minY,tw,th,tail));
+                continue;
+            }
             if((float)tail/(tw*th)<0.28f)continue;
             candidates.add(new RectCandidate(minX,minY,tw,th,tail));
         }
@@ -105,6 +109,27 @@ public final class TileVision {
             float[] signature=signature(px,w,h,c);
             if(hasSymbol(signature))result.add(new Tile(result.size(),c.x,c.y,c.w,c.h,signature));
             else result.add(new Tile(result.size(),c.x,c.y,c.w,c.h,new float[signature.length]));
+        }
+        // Keep exposed side strips close to a known face as non-playable blockers.
+        // They represent visible geometry, not a reconstructed hidden tile or its symbol.
+        if(result.size()>=4){
+            List<Tile> full=new ArrayList<>(result);
+            for(RectCandidate p:fragments){
+                if(p.y<h*(trayMode?0.235f:0.13f)||p.y+p.h>=h*0.91f)continue;
+                if(p.w<medianW*0.12f||p.w>medianW*0.48f||p.h<medianH*0.82f||p.h>medianH*1.15f)continue;
+                for(Tile t:full){
+                    int gap=Math.min(Math.abs(p.x+p.w-t.x),Math.abs(t.x+t.width-p.x));
+                    if(gap>Math.max(2,medianW*0.08f)||Math.abs(p.y+p.h/2-t.centerY())>medianH*0.22f)continue;
+                    // The strip itself is visible beside a detected tile. Do not tap it.
+                    int x=p.x<t.x?p.x+p.w-medianW:p.x;
+                    if(x<0||x+medianW>w)continue;
+                    boolean occupied=false;
+                    for(Tile known:result)if(Math.abs(known.centerX()-(x+medianW/2))<medianW*0.45f&&
+                        Math.abs(known.centerY()-(p.y+p.h/2))<medianH*0.45f){occupied=true;break;}
+                    if(!occupied)result.add(new Tile(result.size(),x,p.y,medianW,p.h,new float[S*S*4],new int[0],false));
+                    break;
+                }
+            }
         }
         List<Tile> tray=new ArrayList<>();
         if(trayMode) {

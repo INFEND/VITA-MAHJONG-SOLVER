@@ -27,9 +27,12 @@ public final class MahjongSolver {
 
     /** A piece is free when the left or the right side is not physically occupied. */
     public static boolean isFree(Tile tile, List<Tile> tiles) {
+        if(!tile.tappable)return false;
         boolean left=false,right=false;
         for (Tile n:tiles) {
             if (tile.id==n.id) continue;
+            if(covers(tile,n.id))return false;
+            if(covers(n,tile.id))continue;
             double ydist=Math.abs(tile.centerY()-n.centerY());
             if (ydist > Math.min(tile.height,n.height)*0.44) continue;
             double diff=n.centerX()-tile.centerX();
@@ -41,15 +44,17 @@ public final class MahjongSolver {
         return !(left&&right);
     }
 
+    private static boolean covers(Tile tile,int id){for(int n:tile.covers)if(n==id)return true;return false;}
+
     /** Distance = difference of colored/dark strokes, normalized to ink content. */
     public static float distance(float[] a,float[] b) {
         if(a.length==0||a.length!=b.length) return 1f;
-        double diff=0, ink=0;
+        double diff=0, ink=0, inkA=0, inkB=0;
         for(int i=0;i<a.length;i++) {
             diff+=Math.abs(a[i]-b[i]);
-            ink+=Math.max(a[i],b[i]);
+            ink+=Math.max(a[i],b[i]);inkA+=a[i];inkB+=b[i];
         }
-        if(ink<0.5) return 1f; // Never match empty/undetected symbols.
+        if(inkA<0.5||inkB<0.5||ink<0.5) return 1f; // Never match empty/undetected symbols.
         float raw=(float)(diff/(ink+0.001));
         // Only image signatures have this layout. Keep exact synthetic/type signatures unchanged.
         if(a.length!=18*18*4||raw<0.075f||raw>0.65f)return raw;
@@ -102,23 +107,28 @@ public final class MahjongSolver {
     // Search is bounded, never treats an incomplete camera observation as proof of solvability.
     private static final class Search {
         final List<Tile> tiles;
-        final BitSet[] left,right;
+        final BitSet[] left,right,above;
+        final float[][] distances;
         final List<Edge> edges=new ArrayList<>();
         final Map<BitSet,Integer> memo=new HashMap<>();
         final int limit;
         int nodes;
         final long deadline=System.nanoTime()+140_000_000L;
-        Search(List<Tile> tiles,float tolerance) {
+        Search(List<Tile> tiles,float tolerance){this(tiles,tolerance,true);}
+        Search(List<Tile> tiles,float tolerance,boolean pairEdges) {
             this.tiles=tiles;
             int n=tiles.size();
             limit=n<=24?n/2:6;
-            left=new BitSet[n];right=new BitSet[n];
+            left=new BitSet[n];right=new BitSet[n];above=new BitSet[n];
+            distances=new float[n][n];
             for(int i=0;i<n;i++){
-                left[i]=new BitSet(n);right[i]=new BitSet(n);
+                left[i]=new BitSet(n);right[i]=new BitSet(n);above[i]=new BitSet(n);
                 Tile a=tiles.get(i);
                 for(int j=0;j<n;j++){
                     if(i==j)continue;
                     Tile b=tiles.get(j);
+                    if(covers(a,b.id)){above[i].set(j);continue;}
+                    if(covers(b,a.id))continue;
                     double dy=Math.abs(a.centerY()-b.centerY());
                     double dx=b.centerX()-a.centerX(),step=(a.width+b.width)*0.5;
                     if(dy>Math.min(a.height,b.height)*0.44)continue;
@@ -126,13 +136,15 @@ public final class MahjongSolver {
                     if(dx > step*0.64 && dx < step*1.42)right[i].set(j);
                 }
                 for(int j=0;j<i;j++){
-                    float d=distance(a.signature,tiles.get(j).signature);
-                    if(d<=tolerance)edges.add(new Edge(j,i,d));
+                    Tile other=tiles.get(j);
+                    float d=a.tappable&&other.tappable?distance(a.signature,other.signature):1f;
+                    distances[i][j]=distances[j][i]=d;
+                    if(pairEdges&&d<=tolerance)edges.add(new Edge(j,i,d));
                 }
             }
         }
         BitSet all(){BitSet a=new BitSet(tiles.size());a.set(0,tiles.size());return a;}
-        boolean free(int i,BitSet live){return live.get(i)&&(!left[i].intersects(live)||!right[i].intersects(live));}
+        boolean free(int i,BitSet live){return live.get(i)&&tiles.get(i).tappable&&!above[i].intersects(live)&&(!left[i].intersects(live)||!right[i].intersects(live));}
         BitSet after(BitSet live,Edge e){BitSet b=(BitSet)live.clone();b.clear(e.a);b.clear(e.b);return b;}
         double rank(BitSet live,Edge e){
             BitSet next=after(live,e);
@@ -177,6 +189,58 @@ public final class MahjongSolver {
         Edge(int a,int b,float d){this.a=a;this.b=b;this.d=d;}
     }
 
+    public enum SolveStatus { SOLVED, UNSOLVABLE, INCOMPLETE }
+    public static final class Solution {
+        public final SolveStatus status;
+        public final List<Move> moves;
+        public final int visited;
+        Solution(SolveStatus status,List<Move> moves,int visited){
+            this.status=status;this.moves=java.util.Collections.unmodifiableList(new ArrayList<>(moves));this.visited=visited;
+        }
+    }
+    private static final class Exact {
+        final Search search;
+        final Set<BitSet> dead=new HashSet<>();
+        final List<Move> route=new ArrayList<>();
+        final int budget;
+        final long deadline;
+        int nodes;
+        boolean exhausted;
+        Exact(Search search,int budget,long millis){
+            this.search=search;this.budget=budget;deadline=System.nanoTime()+millis*1_000_000L;
+        }
+        boolean visit(BitSet live){
+            if(live.isEmpty())return true;
+            if(dead.contains(live))return false;
+            if(nodes>=budget||System.nanoTime()>=deadline){exhausted=true;return false;}
+            nodes++;
+            for(Edge e:search.moves(live)){
+                Tile a=search.tiles.get(e.a),b=search.tiles.get(e.b);
+                route.add(new Move(a,b,e.d,search.rank(live,e)));
+                if(visit(search.after(live,e)))return true;
+                route.remove(route.size()-1);
+                if(exhausted)return false;
+            }
+            dead.add((BitSet)live.clone());
+            return false;
+        }
+    }
+    /** Solve the supplied complete mathematical board, NOT an unseen game board.
+     * Unknown/partial components must not be presented as a complete puzzle. */
+    public static Solution solveComplete(List<Tile> tiles,float tolerance,int nodeBudget,long millis){
+        Set<Integer> ids=new HashSet<>();
+        for(Tile t:tiles)if(!ids.add(t.id)||!t.tappable||distance(t.signature,t.signature)>tolerance)
+            return new Solution(SolveStatus.INCOMPLETE,List.of(),0);
+        for(Tile t:tiles)for(int id:t.covers)if(id==t.id||!ids.contains(id))
+            return new Solution(SolveStatus.INCOMPLETE,List.of(),0);
+        if(tiles.size()%2!=0)return new Solution(SolveStatus.UNSOLVABLE,List.of(),0);
+        if(tiles.size()>200||nodeBudget<1||millis<1)return new Solution(SolveStatus.INCOMPLETE,List.of(),0);
+        Search search=new Search(tiles,tolerance);
+        Exact exact=new Exact(search,nodeBudget,Math.min(millis,10000));
+        boolean solved=exact.visit(search.all());
+        return new Solution(solved?SolveStatus.SOLVED:exact.exhausted?SolveStatus.INCOMPLETE:SolveStatus.UNSOLVABLE,
+            solved?exact.route:List.of(),exact.nodes);
+    }
     public static Move findMove(List<Tile> tiles,float maxDistance,Set<String> banned) {
         if(tiles.size()<2)return null;
         Search search=new Search(tiles,maxDistance);
@@ -244,10 +308,10 @@ public final class MahjongSolver {
         TraySearch(List<Tile> tray,List<Tile> board,float tolerance){
             this.board=board;all=new ArrayList<>(board);all.addAll(tray);
             initial=tray.size();maxDepth=Math.min(board.size(),8);
-            graph=new Search(board,tolerance);
+            graph=new Search(board,tolerance,false);
             d=new float[all.size()][all.size()];
             for(int i=0;i<all.size();i++)for(int j=0;j<i;j++)
-                d[i][j]=d[j][i]=distance(all.get(i).signature,all.get(j).signature);
+                d[i][j]=d[j][i]=i<board.size()?graph.distances[i][j]:distance(all.get(i).signature,all.get(j).signature);
         }
         void visit(BitSet live,List<Integer> held,int first,int taps,int cleared,float worst,float tolerance,Set<String> banned){
             if(nodes++>=3500||System.nanoTime()>=deadline)return;
