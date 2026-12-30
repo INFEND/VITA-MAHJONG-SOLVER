@@ -64,17 +64,13 @@ public final class BoardObservation {
         }
         if(match>=0)expected.remove(match);else expected.add(tapped);
         if(expected.size()!=after.size())return false;
-        boolean[] used=new boolean[after.size()];
-        for(Tile tile:expected){
-            int best=-1;float d0=Math.min(.24f,tolerance);
-            for(int i=0;i<after.size();i++){
-                if(used[i])continue;
-                float d=MahjongSolver.pairDistance(tile,after.get(i));
-                if(d<=d0){d0=d;best=i;}
-            }
-            if(best<0)return false;used[best]=true;
-        }
-        return true;
+        return matchMultiset(expected,after,0,0,Math.min(.24f,tolerance));
+    }
+    private static boolean matchMultiset(List<Tile> expected,List<Tile> after,int index,int used,float limit){
+        if(index==expected.size())return true;
+        for(int i=0;i<after.size();i++)if((used&(1<<i))==0&&MahjongSolver.pairDistance(expected.get(index),after.get(i))<=limit&&
+            matchMultiset(expected,after,index+1,used|(1<<i),limit))return true;
+        return false;
     }
     public static boolean pairRemoved(List<Tile> now,Tile first,Tile second){
         return !remains(now,first)&&!remains(now,second);

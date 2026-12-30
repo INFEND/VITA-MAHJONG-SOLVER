@@ -147,7 +147,26 @@ public class SolverSelfTest {
         require(MahjongSolver.findMove(frame.tiles,.2f,Set.of())!=null,"Pixel pipeline produces a playable pair");
         var empty=dev.infend.vitasolver.core.PixelVision.detect(new int[W*H],W,H,1f,"classic",0,TemplateLibrary.empty());
         require(empty.tiles.isEmpty(),"No moves on blank screen");
-        System.out.println("SolverSelfTest: passed actual pixel pipeline, tray transition, reference and previous regressions");
+        // A 12-tile row requires more than the previous eight-tap horizon.
+        List<Tile> longRow=new ArrayList<>();
+        for(int k=0;k<12;k++)longRow.add(tile(k,k*50,Math.min(k,11-k)));
+        var fullTray=MahjongSolver.findTrayPlan(List.of(),longRow,.2f,Set.of());
+        require(fullTray!=null&&fullTray.clearsVisibleBoard&&fullTray.cleared==6&&fullTray.taps==12,"Full visible collector route");
+        require(MahjongSolver.findTrayPlan(List.of(partial),longRow,.2f,Set.of())==null,"Unreadable occupied slot prevents guessing");
+        List<Tile> collectorBoard=new ArrayList<>(longRow),collectorHeld=new ArrayList<>();
+        int executed=0;
+        while(!collectorBoard.isEmpty()){
+            var step=MahjongSolver.findTrayPlan(collectorHeld,collectorBoard,.2f,Set.of());
+            require(step!=null&&MahjongSolver.isFree(step.target,collectorBoard),"Every collector step is legal");
+            int match=-1;for(int k=0;k<collectorHeld.size();k++)if(MahjongSolver.pairDistance(step.target,collectorHeld.get(k))<=.2f){match=k;break;}
+            List<Tile> prior=new ArrayList<>(collectorHeld);
+            if(match>=0)collectorHeld.remove(match);else collectorHeld.add(step.target);
+            require(collectorHeld.size()<=3,"Collector never overfills");
+            require(BoardObservation.trayTransition(prior,collectorHeld,step.target,.2f),"Every simulated tray transition verifies");
+            collectorBoard.remove(step.target);executed++;
+        }
+        require(executed==12&&collectorHeld.isEmpty(),"Collector simulation clears the board");
+        System.out.println("SolverSelfTest: passed full collector route, pixel pipeline, transition and reference regressions");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }
