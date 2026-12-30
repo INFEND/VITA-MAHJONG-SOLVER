@@ -7,6 +7,8 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import dev.infend.vitasolver.core.Tile;
+import dev.infend.vitasolver.core.TemplateLibrary;
+import android.content.Context;
 
 /**
  * Template-free prototype for clean, exposed Mahjong tile faces.
@@ -16,6 +18,20 @@ public final class TileVision {
     private static final int MAX_W=1000;
     private static final int S=18;
     private TileVision(){}
+    private static volatile TemplateLibrary templates=TemplateLibrary.empty();
+    public static int templateCount(){return templates.size();}
+    public static synchronized void initTemplates(Context c){
+        java.io.File file=new java.io.File(c.getFilesDir(),"vita_templates.tsv");
+        if(file.isFile())try(java.io.InputStream in=new java.io.FileInputStream(file)){templates=TemplateLibrary.load(in);return;}catch(java.io.IOException ignored){}
+        try(java.io.InputStream in=c.getAssets().open("vita_templates.gz.b64")){templates=TemplateLibrary.loadCompressed(in);}catch(java.io.IOException ignored){templates=TemplateLibrary.empty();}
+    }
+    public static synchronized int importTemplates(Context c,java.io.InputStream in) throws java.io.IOException{
+        byte[] data=TemplateLibrary.readLimited(in);TemplateLibrary lib=TemplateLibrary.load(new java.io.ByteArrayInputStream(data));
+        android.util.AtomicFile target=new android.util.AtomicFile(new java.io.File(c.getFilesDir(),"vita_templates.tsv"));
+        java.io.FileOutputStream os=target.startWrite();
+        try{os.write(data);target.finishWrite(os);}catch(java.io.IOException e){target.failWrite(os);throw e;}
+        templates=lib;return lib.size();
+    }
 
     public static final class Detection {
         public final List<Tile> tiles;
@@ -101,13 +117,14 @@ public final class TileVision {
             selected.add(c);
         }
         selected.sort(Comparator.comparingInt((RectCandidate c)->c.y).thenComparingInt(c->c.x));
+        final TemplateLibrary refs=templates;
         List<Tile> result=new ArrayList<>();
         for(RectCandidate c:selected){
             boolean duplicate=false;
             for(Tile t:result)if(Math.abs(t.centerX()-(c.x+c.w/2))<c.w*0.3 && Math.abs(t.centerY()-(c.y+c.h/2))<c.h*0.3){duplicate=true;break;}
             if(duplicate)continue;
             float[] signature=signature(px,w,h,c);
-            if(hasSymbol(signature))result.add(new Tile(result.size(),c.x,c.y,c.w,c.h,signature));
+            if(hasSymbol(signature))result.add(new Tile(result.size(),c.x,c.y,c.w,c.h,signature,new int[0],true,refs.identify(signature)));
             else result.add(new Tile(result.size(),c.x,c.y,c.w,c.h,new float[signature.length]));
         }
         // Keep exposed side strips close to a known face as non-playable blockers.
@@ -144,7 +161,7 @@ public final class TileVision {
             trayCandidates.sort(Comparator.comparingInt(c->c.x));
             for(RectCandidate c:trayCandidates){
                 float[] sig=signature(px,w,h,c);
-                if(hasSymbol(sig))tray.add(new Tile(tray.size(),c.x,c.y,c.w,c.h,sig));
+                if(hasSymbol(sig))tray.add(new Tile(tray.size(),c.x,c.y,c.w,c.h,sig,new int[0],true,refs.identify(sig)));
             }
         }
         return new Detection(result,factor,boardCandidates.size(),tray,trayMode);

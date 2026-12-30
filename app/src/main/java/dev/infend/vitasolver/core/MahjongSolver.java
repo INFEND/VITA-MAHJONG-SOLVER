@@ -68,6 +68,12 @@ public final class MahjongSolver {
         return best;
     }
 
+    /** Strongly different labels can veto a dubious match, but a label never authorizes one. */
+    public static float pairDistance(Tile a,Tile b){
+        float d=distance(a.signature,b.signature);
+        if(d>=.14f&&!a.reference.isEmpty()&&!b.reference.isEmpty()&&!a.reference.equals(b.reference))return 1f;
+        return d;
+    }
     private static float shiftDistance(float[] a,float[] b,int dx,int dy){
         final int size=18;double diff=0,ink=0;
         for(int y=-1;y<=size;y++)for(int x=-1;x<=size;x++){
@@ -95,7 +101,7 @@ public final class MahjongSolver {
         for(Tile stored:tray)for(Tile available:tiles) {
             if(!isFree(available,tiles))continue;
             if(banned.contains("T:"+stored.id+":"+available.id))continue;
-            float d=distance(stored.signature,available.signature);
+            float d=pairDistance(stored,available);
             if(d>maxDistance)continue;
             if(best==null || d<best.distance)
                 best=new Move(stored,available,d,4.0*(1-d));
@@ -137,7 +143,7 @@ public final class MahjongSolver {
                 }
                 for(int j=0;j<i;j++){
                     Tile other=tiles.get(j);
-                    float d=a.tappable&&other.tappable?distance(a.signature,other.signature):1f;
+                    float d=a.tappable&&other.tappable?pairDistance(a,other):1f;
                     distances[i][j]=distances[j][i]=d;
                     if(pairEdges&&d<=tolerance)edges.add(new Edge(j,i,d));
                 }
@@ -275,7 +281,7 @@ public final class MahjongSolver {
             remaining.remove(a);
             for(Tile b:remaining){
                 if(isFree(b,tiles)||!isFree(b,remaining))continue;
-                float d=distance(a.signature,b.signature);
+                float d=pairDistance(a,b);
                 if(d>Math.min(tolerance,0.20f))continue;
                 if(best==null||d<best.distance)best=new Move(a,b,d,1-d);
             }
@@ -311,7 +317,7 @@ public final class MahjongSolver {
             graph=new Search(board,tolerance,false);
             d=new float[all.size()][all.size()];
             for(int i=0;i<all.size();i++)for(int j=0;j<i;j++)
-                d[i][j]=d[j][i]=i<board.size()?graph.distances[i][j]:distance(all.get(i).signature,all.get(j).signature);
+                d[i][j]=d[j][i]=i<board.size()?graph.distances[i][j]:pairDistance(all.get(i),all.get(j));
         }
         void visit(BitSet live,List<Integer> held,int first,int taps,int cleared,float worst,float tolerance,Set<String> banned){
             if(nodes++>=3500||System.nanoTime()>=deadline)return;
@@ -376,7 +382,7 @@ public final class MahjongSolver {
             for(Tile t:board){
                 if(!isFree(t,board)||banned.contains("C:"+t.id))continue;
                 for(Tile stored:tray){
-                    float dist=distance(t.signature,stored.signature);
+                    float dist=pairDistance(t,stored);
                     if(dist<=limit&&(s.best==null||dist<s.best.distance))
                         s.best=new TrayPlan(t,1,1,dist);
                 }

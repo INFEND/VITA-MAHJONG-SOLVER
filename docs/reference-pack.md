@@ -1,0 +1,3 @@
+# Vita 3.23.0 reference descriptors
+Parsed UnityFS v8, serialized assets v22, decoded ASTC 6x6 using Mesa GL_KHR_texture_compression_astc_ldr and matched render-data keys to atlas rectangles. 746 crops; 722 usable numeric descriptors; 419 distinct sprite names. 42 CardFaceRank classic identities bundled. The full pack is separately supplied for import. No original sprite images included.
+Format: UTF-8 first line VITA-TEMPLATES-1, subsequent name TAB base64 64-byte descriptor. Four 2-bit channels (dark, red, green, blue), 8x8 normalized symbol box from 18x18 RGB samples. Unknown and ambiguous identities remain blank. Identity alone never authorizes a move. Category rules and hidden positions are not yet established.

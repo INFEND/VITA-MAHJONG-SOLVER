@@ -31,12 +31,15 @@ public final class MainActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private TextView status;
     private Button runButton;
+    private TextView templateStatus;
+    private static final int IMPORT_TEMPLATES=9041;
     private boolean foreground;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
+        TileVision.initTemplates(this);
         draw();
     }
     @Override protected void onResume(){super.onResume();foreground=true;ui.post(poll);}
@@ -145,6 +148,16 @@ public final class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar s){}
             @Override public void onStopTrackingTouch(SeekBar s){}
         });
+        LinearLayout refs=panel();spaced(root,refs,16);
+        spaced(refs,label("ЭТАЛОНЫ ПЛИТОК",12,CYAN,true),0);
+        templateStatus=label("Активных эталонов: "+TileVision.templateCount(),13,FG,false);spaced(refs,templateStatus,8);
+        Button importRefs=button("ИМПОРТ БИБЛИОТЕКИ TSV");spaced(refs,importRefs,8);
+        importRefs.setOnClickListener(v->{
+            if(prefs().getBoolean("running",false))VitaAccessibilityService.toggleRunning();
+            Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(pick,IMPORT_TEMPLATES);
+        });
+        spaced(refs,label("Встроены 42 классических эталона. Расширенный файл VITA-3.23.0-templates.tsv импортируется один раз.",11,MUTED,false),8);
         LinearLayout ota=panel();spaced(root,ota,16);
         spaced(ota,label("ОБНОВЛЕНИЯ · OTA",12,CYAN,true),0);
         spaced(ota,label("GitHub Releases · постоянная подпись · SHA-256",12,MUTED,false),8);
@@ -152,6 +165,18 @@ public final class MainActivity extends Activity {
         check.setOnClickListener(v->checkUpdate());
         spaced(root,label("Сервис обрабатывает скриншоты только на устройстве. Режим с верхним лотком распознаётся отдельно. Для скрытых плиток, рекламы и нестандартных раскладок автоматическое прохождение пока не гарантировано.",12,MUTED,false),20);
         setContentView(scroll);
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=IMPORT_TEMPLATES||result!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();
+        new Thread(()->{
+            try(java.io.InputStream in=getContentResolver().openInputStream(uri)){
+                if(in==null)throw new java.io.IOException("Не удалось открыть файл");
+                int count=TileVision.importTemplates(this,in);
+                ui.post(()->{if(templateStatus!=null)templateStatus.setText("Активных эталонов: "+count);});
+            }catch(Exception e){ui.post(()->new AlertDialog.Builder(this).setTitle("Ошибка импорта").setMessage(e.getMessage()).setPositiveButton("ОК",null).show());}
+        },"vita-template-import").start();
     }
     private String modeLabel(){
         String mode=prefs().getString("game_mode","auto");

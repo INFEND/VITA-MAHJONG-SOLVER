@@ -2,13 +2,14 @@ import java.util.*;
 import dev.infend.vitasolver.core.Tile;
 import dev.infend.vitasolver.core.MahjongSolver;
 import dev.infend.vitasolver.core.BoardObservation;
+import dev.infend.vitasolver.core.TemplateLibrary;
 
 /** Can be executed with plain Java 17 even without Android SDK. */
 public class SolverSelfTest {
     static Tile tile(int id,int x,int type){
         float[] f=new float[40];f[type]=1;return new Tile(id,x,100,50,64,f);
     }
-    public static void main(String[] args){
+    public static void main(String[] args) throws Exception{
         List<Tile> line=List.of(tile(0,0,0),tile(1,50,1),tile(2,100,0),tile(3,150,1));
         require(MahjongSolver.isFree(line.get(0),line),"left exposed");
         require(!MahjongSolver.isFree(line.get(1),line),"inside locked");
@@ -91,7 +92,21 @@ public class SolverSelfTest {
         Tile partial=new Tile(14,50,100,50,64,new float[40],new int[0],false);
         require(!MahjongSolver.isFree(partial,List.of(partial)),"Partial face cannot be tapped");
         require(MahjongSolver.solveComplete(List.of(partial,top1),0.2f,1000,1000).status==MahjongSolver.SolveStatus.INCOMPLETE,"Unknown face cannot prove full solution");
-        System.out.println("SolverSelfTest: passed explicit layer, search status and previous regressions");
+        try(var in=new java.io.FileInputStream("app/src/main/assets/vita_templates.gz.b64")){
+            require(TemplateLibrary.loadCompressed(in).size()==42,"All built-in descriptors load");
+        }
+        float[] s1=new float[18*18*4],s2=new float[s1.length];
+        for(int y=4;y<14;y++)for(int x=4;x<14;x++){s1[(y*18+x)*4]=1;s2[(y*18+x)*4+2]=1;}
+        String a64=Base64.getEncoder().encodeToString(TemplateLibrary.descriptor(s1));
+        String b64=Base64.getEncoder().encodeToString(TemplateLibrary.descriptor(s2));
+        String pack="VITA-TEMPLATES-1\nalpha\t"+a64+"\nbeta\t"+b64+"\n";
+        var refs=TemplateLibrary.load(new java.io.ByteArrayInputStream(pack.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        require(refs.identify(s1).equals("alpha"),"Reference exact identity");
+        require(refs.identify(s2).equals("beta"),"Color reference identity");
+        require(refs.identify(new float[s1.length]).isEmpty(),"Unknown stays unknown");
+        boolean rejected=false;try{TemplateLibrary.load(new java.io.ByteArrayInputStream("wrong".getBytes()));}catch(java.io.IOException e){rejected=true;}
+        require(rejected,"Reject invalid template pack");
+        System.out.println("SolverSelfTest: passed reference descriptors, layer model and previous regressions");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }

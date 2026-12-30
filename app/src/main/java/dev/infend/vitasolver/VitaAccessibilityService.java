@@ -63,6 +63,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
 
     @Override protected void onServiceConnected(){
         super.onServiceConnected();active=this;
+        TileVision.initTemplates(this);
         overlay=new OverlayController(this);overlay.show();
         publish(this,"Служба доступна. Открой Vita Mahjong.");
         kick();
