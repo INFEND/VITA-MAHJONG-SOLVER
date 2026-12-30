@@ -65,7 +65,18 @@ public class SolverSelfTest {
         require(!BoardObservation.sameIds(List.of(old),List.of(tile(8,0,1))),"Changed IDs invalidate bans");
         require(!BoardObservation.pairRemoved(List.of(jitter),old,tile(1,100,1)),"One remaining tile is not a completed pair");
         require(BoardObservation.pairRemoved(List.of(tile(0,0,2)),old,tile(1,100,1)),"New face and missing partner signal pair removal");
-        System.out.println("SolverSelfTest: passed board verification, visible-board and collector regressions");
+        float[] glyph=new float[18*18*4], shifted=new float[glyph.length], other=new float[glyph.length];
+        for(int y=5;y<12;y++){glyph[(y*18+7)*4]=1;shifted[(y*18+8)*4]=1;other[(y*18+7)*4+2]=1;}
+        // A second fixed stroke provides overlap for the preliminary distance guard.
+        for(int x=6;x<14;x++){glyph[(9*18+x)*4]=1;shifted[(9*18+x+1)*4]=1;other[(9*18+x)*4+2]=1;}
+        // Broad shifted shape overlaps enough for the alignment search.
+        for(int y=4;y<8;y++)for(int x=4;x<10;x++){
+            glyph[(y*18+x)*4]=1;shifted[(y*18+x+1)*4]=1;other[(y*18+x)*4+2]=1;
+        }
+        require(MahjongSolver.distance(glyph,shifted)<0.20f,"One-pixel glyph translation is tolerated");
+        require(MahjongSolver.distance(glyph,other)>0.5f,"Distinct color channels must not match");
+        require(MahjongSolver.distance(new float[glyph.length],new float[glyph.length])==1f,"Blank glyphs rejected");
+        System.out.println("SolverSelfTest: passed glyph alignment and board/collector regressions");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }

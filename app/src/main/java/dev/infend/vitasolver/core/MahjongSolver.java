@@ -50,7 +50,33 @@ public final class MahjongSolver {
             ink+=Math.max(a[i],b[i]);
         }
         if(ink<0.5) return 1f; // Never match empty/undetected symbols.
-        return (float)(diff/(ink+0.001));
+        float raw=(float)(diff/(ink+0.001));
+        // Only image signatures have this layout. Keep exact synthetic/type signatures unchanged.
+        if(a.length!=18*18*4||raw<0.075f||raw>0.65f)return raw;
+        float best=raw;
+        for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+            if(dx==0&&dy==0)continue;
+            if(dx!=0&&dy!=0)continue;
+            float aligned=shiftDistance(a,b,dx,dy)+0.045f;
+            if(aligned<best)best=aligned;
+        }
+        return best;
+    }
+
+    private static float shiftDistance(float[] a,float[] b,int dx,int dy){
+        final int size=18;double diff=0,ink=0;
+        for(int y=-1;y<=size;y++)for(int x=-1;x<=size;x++){
+            int xx=x+dx,yy=y+dy;
+            boolean inA=x>=0&&x<size&&y>=0&&y<size;
+            boolean inB=xx>=0&&xx<size&&yy>=0&&yy<size;
+            if(!inA&&!inB)continue;
+            for(int c=0;c<4;c++){
+                float va=inA?a[(y*size+x)*4+c]:0f;
+                float vb=inB?b[(yy*size+xx)*4+c]:0f;
+                diff+=Math.abs(va-vb);ink+=Math.max(va,vb);
+            }
+        }
+        return ink<0.5?1f:(float)(diff/(ink+0.001));
     }
 
     /**

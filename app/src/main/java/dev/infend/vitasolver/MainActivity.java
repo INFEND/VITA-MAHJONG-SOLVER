@@ -110,6 +110,8 @@ public final class MainActivity extends Activity {
         LinearLayout options=panel();spaced(root,options,16);
         spaced(options,label("НАСТРОЙКИ РЕШАТЕЛЯ",12,CYAN,true),0);
         toggle(options,"Автопереход на следующий уровень","auto_next",true);
+        toggle(options,"Бесплатное восстановление при тупике","free_recovery",false);
+        spaced(options,label("Только явно бесплатные кнопки отмены или перемешивания. Без автоматических покупок и рекламы.",11,MUTED,false),5);
         spaced(options,label("Режим игрового поля",13,FG,true),16);
         Button mode=button(modeLabel());spaced(options,mode,6);
         mode.setOnClickListener(v->{

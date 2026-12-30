@@ -30,7 +30,8 @@ public final class TileVision {
     }
 
     public static Detection detect(Bitmap screenshot){return detect(screenshot,"auto");}
-    public static Detection detect(Bitmap screenshot,String mode) {
+    public static Detection detect(Bitmap screenshot,String mode){return detect(screenshot,mode,0);}
+    public static Detection detect(Bitmap screenshot,String mode,int pass) {
         float factor=Math.min(1f,(float)MAX_W/screenshot.getWidth());
         int w=Math.max(1,Math.round(screenshot.getWidth()*factor));
         int h=Math.max(1,Math.round(screenshot.getHeight()*factor));
@@ -41,13 +42,14 @@ public final class TileVision {
         // The four-slot blue collector is a separate game mode.
         // Its already-selected tiles MUST be included in subsequent matching.
         boolean trayMode="tray".equals(mode)||(!"classic".equals(mode)&&hasTray(px,w,h));
+        int delta=pass==1?-20:pass==2?14:0;
         byte[] mask=new byte[w*h];
         for(int y=(int)(h*0.07f);y<(int)(h*0.92f);y++){
             int off=y*w;
             for(int x=0;x<w;x++) {
                 int c=px[off+x],r=Color.red(c),g=Color.green(c),b=Color.blue(c);
                 int max=Math.max(r,Math.max(g,b)),min=Math.min(r,Math.min(g,b));
-                if (r>156 && g>153 && b>147 && max-min<74) mask[off+x]=1;
+                if (r>156+delta && g>153+delta && b>147+delta && max-min<74) mask[off+x]=1;
             }
         }
         int[] queue=new int[w*h];
@@ -82,7 +84,11 @@ public final class TileVision {
             return new Detection(Collections.emptyList(),factor,0,Collections.emptyList(),false);
 
         List<Integer> widths=new ArrayList<>(),heights=new ArrayList<>();
-        for(RectCandidate c:boardCandidates){widths.add(c.w);heights.add(c.h);}
+        // Use a coherent size cluster rather than an independent median of every UI fragment.
+        RectCandidate anchor=dominantSize(boardCandidates);
+        for(RectCandidate c:boardCandidates){
+            if(anchor==null||similarSize(anchor,c)){widths.add(c.w);heights.add(c.h);}
+        }
         Collections.sort(widths);Collections.sort(heights);
         int medianW=widths.isEmpty()?Math.max(20,w/10):widths.get(widths.size()/2),medianH=heights.isEmpty()?Math.max(24,w/8):heights.get(heights.size()/2);
         List<RectCandidate> selected=new ArrayList<>();
@@ -164,6 +170,19 @@ public final class TileVision {
         for(int i=0;i<signature.length;i+=4)
             if(Math.max(Math.max(signature[i],signature[i+1]),Math.max(signature[i+2],signature[i+3]))>0.12f)ink++;
         return ink>=4&&ink<signature.length/4*0.90f;
+    }
+    private static boolean similarSize(RectCandidate a,RectCandidate b){
+        return b.w>=a.w*0.82f&&b.w<=a.w*1.22f&&b.h>=a.h*0.82f&&b.h<=a.h*1.22f;
+    }
+    private static RectCandidate dominantSize(List<RectCandidate> candidates){
+        RectCandidate best=null;double score=-1;
+        for(RectCandidate a:candidates){
+            int support=0;
+            for(RectCandidate b:candidates)if(similarSize(a,b))support++;
+            double value=support*Math.sqrt((double)a.w*a.h);
+            if(value>score){score=value;best=a;}
+        }
+        return best;
     }
     private static final class RectCandidate {
         final int x,y,w,h,area;

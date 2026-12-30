@@ -34,12 +34,14 @@ public final class VitaAccessibilityService extends AccessibilityService {
     private TileVision.Detection stableFrame, beforeMove;
     private Tile pendingFirst,pendingSecond;
     private int verificationFrames, unstableFrames;
+    private int visionPass=0, recoveryAttempts=0;
+    private long lastRecovery=0;
     private boolean pendingSecondTap;
     private long notBefore;
     private void resetObservation(){
         stableFrame=null;beforeMove=null;pendingFirst=null;pendingSecond=null;
         pendingSecondTap=false;verificationFrames=0;unstableFrames=0;
-        notBefore=0;
+        notBefore=0;visionPass=0;recoveryAttempts=0;lastRecovery=0;
     }
     private boolean sameFrame(TileVision.Detection a,TileVision.Detection b){
         return a!=null&&b!=null&&a.trayMode==b.trayMode&&Math.abs(a.scale-b.scale)<0.001f
@@ -68,7 +70,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e){
         if(e==null)return;
         CharSequence pkg=e.getPackageName();
-        if(pkg!=null&&GAME.contentEquals(pkg)&&prefs().getBoolean("running",false))kick();
+        if(pkg!=null&&GAME.contentEquals(pkg)&&prefs().getBoolean("running",false)&&!busy&&!handler.hasCallbacks(tick))kick();
     }
     @Override public void onInterrupt(){stop("Служба прервана системой");}
     @Override public void onDestroy(){
@@ -111,6 +113,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         busy=true;
         final long captureGeneration=generation;
         final String selectedMode=prefs().getString("game_mode","auto");
+        final int capturePass=visionPass;
         try{
             takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
                 @Override public void onSuccess(ScreenshotResult shot){
@@ -126,7 +129,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
                     // Screenshot analysis is off the UI thread.
                     new Thread(()->{
                         TileVision.Detection detected;
-                        try{detected=TileVision.detect(captured,selectedMode);}
+                        try{detected=TileVision.detect(captured,selectedMode,capturePass);}
                         catch(Exception err){
                             handler.post(()->{busy=false;publish(VitaAccessibilityService.this,"Ошибка распознавания: "+err.getMessage());handler.postDelayed(tick,1500);});
                             captured.recycle();return;
@@ -159,7 +162,8 @@ public final class VitaAccessibilityService extends AccessibilityService {
             }
             publish(this,"Поле не распознано (плиток: "+tiles.size()+"). Проверь отображение.");
             if(failures>=9){stop("Пауза: не удалось распознать поле");return;}
-            handler.postDelayed(tick,1500);return;
+            if(failures%2==0){visionPass=(visionPass+1)%3;stableFrame=null;banned.clear();}
+            schedule(650);return;
         }
         lastCount=tiles.size();
         float threshold=prefs().getInt("tolerance",28)/100f;
@@ -215,7 +219,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
                     !BoardObservation.same(beforeMove.tray,seen.tray)
                 : BoardObservation.pairRemoved(seen.tiles,pendingFirst,pendingSecond));
             if(removed){
-                banned.clear();failures=0;noMoveFrames=0;
+                banned.clear();failures=0;noMoveFrames=0;recoveryAttempts=0;
                 publish(this,"Ход подтверждён · плиток: "+seen.tiles.size());
             }else if(++verificationFrames<3){
                 schedule(350);return false;
@@ -241,7 +245,19 @@ public final class VitaAccessibilityService extends AccessibilityService {
             if(tiles.isEmpty() && prefs().getBoolean("auto_next",true) && clickNextLevel()){
                 publish(this,"Продолжаю прохождение");handler.postDelayed(tick,1600);return;
             }
-            if(++noMoveFrames<3){publish(this,"Повторная проверка поля");schedule(650);return;}
+            if(++noMoveFrames<3){publish(this,"Повторная проверка поля");schedule(450);return;}
+            if(noMoveFrames<=4){
+                visionPass=(visionPass+1)%3;stableFrame=null;banned.clear();
+                publish(this,"Альтернативное распознавание "+(visionPass+1)+"/3");
+                schedule(400);return;
+            }
+            if(prefs().getBoolean("free_recovery",false)&&recoveryAttempts<1&&
+                android.os.SystemClock.uptimeMillis()-lastRecovery>10000&&clickFreeRecovery()){
+                recoveryAttempts++;lastRecovery=android.os.SystemClock.uptimeMillis();
+                stableFrame=null;banned.clear();noMoveFrames=0;visionPass=0;
+                publish(this,"Запущено явно бесплатное восстановление поля");
+                schedule(1500);return;
+            }
             stop(seen.trayMode
                 ?"Пауза: нет безопасного совпадения для лотка ("+seen.tray.size()+"/4)."
                 :"Пауза: нет уверенно распознанной свободной пары ("+tiles.size()+" плиток)");
@@ -310,6 +326,36 @@ public final class VitaAccessibilityService extends AccessibilityService {
         if(!accepted){busy=false;stop("Система отклонила касание. Запусти решатель снова.");}
     }
 
+    // Never tap a generic Shuffle/Undo button: it may cost coins or require an ad.
+    // Only use a visible, enabled, explicitly free action exposed by the game.
+    private boolean clickFreeRecovery(){
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(root==null)return false;
+        try{
+            if(root.getPackageName()==null||!GAME.contentEquals(root.getPackageName()))return false;
+            return clickFreeNode(root,0);
+        }finally{root.recycle();}
+    }
+    private boolean clickFreeNode(AccessibilityNodeInfo node,int depth){
+        if(depth>16)return false;
+        String text=node.getText()==null?"":node.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+        String desc=node.getContentDescription()==null?"":node.getContentDescription().toString().trim().toLowerCase(java.util.Locale.ROOT);
+        if(node.isVisibleToUser()&&node.isEnabled()&&node.isClickable()&&(freeLabel(text)||freeLabel(desc)))
+            return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        for(int i=0;i<node.getChildCount();i++){
+            AccessibilityNodeInfo child=node.getChild(i);if(child==null)continue;
+            boolean done;
+            try{done=clickFreeNode(child,depth+1);}finally{child.recycle();}
+            if(done)return true;
+        }
+        return false;
+    }
+    private boolean freeLabel(String text){
+        return text.equals("free shuffle")||text.equals("shuffle for free")||
+            text.equals("бесплатное перемешивание")||text.equals("перемешать бесплатно")||
+            text.equals("free undo")||text.equals("undo for free")||text.equals("бесплатная отмена хода")||
+            text.equals("отменить ход бесплатно");
+    }
     private boolean clickNextLevel(){
         AccessibilityNodeInfo root=getRootInActiveWindow();
         if(root==null)return false;
