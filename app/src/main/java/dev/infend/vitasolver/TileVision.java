@@ -29,7 +29,8 @@ public final class TileVision {
         }
     }
 
-    public static Detection detect(Bitmap screenshot) {
+    public static Detection detect(Bitmap screenshot){return detect(screenshot,"auto");}
+    public static Detection detect(Bitmap screenshot,String mode) {
         float factor=Math.min(1f,(float)MAX_W/screenshot.getWidth());
         int w=Math.max(1,Math.round(screenshot.getWidth()*factor));
         int h=Math.max(1,Math.round(screenshot.getHeight()*factor));
@@ -39,7 +40,7 @@ public final class TileVision {
         if(source!=screenshot)source.recycle();
         // The four-slot blue collector is a separate game mode.
         // Its already-selected tiles MUST be included in subsequent matching.
-        boolean trayMode=hasTray(px,w,h);
+        boolean trayMode="tray".equals(mode)||(!"classic".equals(mode)&&hasTray(px,w,h));
         byte[] mask=new byte[w*h];
         for(int y=(int)(h*0.07f);y<(int)(h*0.92f);y++){
             int off=y*w;
@@ -128,7 +129,8 @@ public final class TileVision {
                 if(b>85 && b>r*1.3f && b>g*1.09f)matched++;
             }
         }
-        return examined>0 && matched>examined*0.025f;
+        // Auto is heuristic; explicit mode in settings is available if theme colors mislead it.
+        return examined>0 && matched>examined*0.045f;
     }
 
     private static float[] signature(int[] pixels,int width,int height,RectCandidate c) {

@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Set;
 import dev.infend.vitasolver.core.MahjongSolver;
 import dev.infend.vitasolver.core.Tile;
+import dev.infend.vitasolver.core.BoardObservation;
 
 /** Accessibility runs only on the user's explicitly enabled Android service. */
 public final class VitaAccessibilityService extends AccessibilityService {
@@ -30,6 +31,25 @@ public final class VitaAccessibilityService extends AccessibilityService {
     private int lastCount=-1,failures=0,iterations=0;
     private Set<String> banned=new HashSet<>();
     private String lastBoard="";
+    private TileVision.Detection stableFrame, beforeMove;
+    private Tile pendingFirst,pendingSecond;
+    private int verificationFrames, unstableFrames;
+    private boolean pendingSecondTap;
+    private long notBefore;
+    private void resetObservation(){
+        stableFrame=null;beforeMove=null;pendingFirst=null;pendingSecond=null;
+        pendingSecondTap=false;verificationFrames=0;unstableFrames=0;
+        notBefore=0;
+    }
+    private boolean sameFrame(TileVision.Detection a,TileVision.Detection b){
+        return a!=null&&b!=null&&a.trayMode==b.trayMode&&Math.abs(a.scale-b.scale)<0.001f
+            &&BoardObservation.same(a.tiles,b.tiles)&&BoardObservation.same(a.tray,b.tray);
+    }
+    private void schedule(long delay){
+        notBefore=android.os.SystemClock.uptimeMillis()+delay;
+        handler.removeCallbacks(tick);
+        if(prefs().getBoolean("running",false))handler.postDelayed(tick,delay);
+    }
 
     public static boolean enabled(){return active!=null;}
     public static void refresh(){VitaAccessibilityService s=active;if(s!=null){if(s.overlay!=null)s.overlay.update();s.kick();}}
@@ -52,13 +72,14 @@ public final class VitaAccessibilityService extends AccessibilityService {
     }
     @Override public void onInterrupt(){stop("Служба прервана системой");}
     @Override public void onDestroy(){
-        active=null;handler.removeCallbacksAndMessages(null);
+        generation++;active=null;handler.removeCallbacksAndMessages(null);
         if(overlay!=null)overlay.destroy();
         super.onDestroy();
     }
 
     private void stop(String text){
         generation++;
+        resetObservation();
         handler.removeCallbacks(tick);
         prefs().edit().putBoolean("running",false).apply();
         publish(this,text);if(overlay!=null)overlay.update();
@@ -66,7 +87,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
     public void toggle(){
         boolean next=!prefs().getBoolean("running",false);
         prefs().edit().putBoolean("running",next).apply();
-        generation++;noMoveFrames=0;
+        generation++;noMoveFrames=0;resetObservation();
         failures=0;lastCount=-1;banned.clear();lastBoard="";
         publish(this,next?"Автоигра включена":"Автоигра остановлена");
         if(overlay!=null)overlay.update();
@@ -74,11 +95,12 @@ public final class VitaAccessibilityService extends AccessibilityService {
     }
     public void kick(){
         handler.removeCallbacks(tick);
-        if(prefs().getBoolean("running",false))handler.postDelayed(tick,250);
+        if(prefs().getBoolean("running",false))handler.postDelayed(tick,Math.max(250,notBefore-android.os.SystemClock.uptimeMillis()));
     }
     private final Runnable tick=this::runTick;
     private void runTick(){
         if(busy||!prefs().getBoolean("running",false)){if(busy)handler.postDelayed(tick,400);return;}
+        long wait=notBefore-android.os.SystemClock.uptimeMillis();if(wait>0){handler.postDelayed(tick,wait);return;}
         AccessibilityNodeInfo root=getRootInActiveWindow();
         if(root==null||root.getPackageName()==null||!GAME.contentEquals(root.getPackageName())){
             if(root!=null)root.recycle();
@@ -88,6 +110,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         root.recycle();
         busy=true;
         final long captureGeneration=generation;
+        final String selectedMode=prefs().getString("game_mode","auto");
         try{
             takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
                 @Override public void onSuccess(ScreenshotResult shot){
@@ -103,7 +126,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
                     // Screenshot analysis is off the UI thread.
                     new Thread(()->{
                         TileVision.Detection detected;
-                        try{detected=TileVision.detect(captured);}
+                        try{detected=TileVision.detect(captured,selectedMode);}
                         catch(Exception err){
                             handler.post(()->{busy=false;publish(VitaAccessibilityService.this,"Ошибка распознавания: "+err.getMessage());handler.postDelayed(tick,1500);});
                             captured.recycle();return;
@@ -127,6 +150,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
         busy=false;
         if(!prefs().getBoolean("running",false))return;
         if(!gameForeground()){kick();return;}
+        if(!verifyAndStabilize(seen))return;
         List<Tile> tiles=seen.tiles;
         if(seen.trayMode ? (tiles.isEmpty() && seen.tray.isEmpty()) : tiles.size()<2){
             failures++;
@@ -137,13 +161,7 @@ public final class VitaAccessibilityService extends AccessibilityService {
             if(failures>=9){stop("Пауза: не удалось распознать поле");return;}
             handler.postDelayed(tick,1500);return;
         }
-        String board=fingerprint(tiles,seen.tray);
-        if(board.equals(lastBoard)){
-            // Either the previous pair did not disappear, or the game has settled.
-            failures++;
-            if(failures>=5){stop("Пауза: выбранные плитки не исчезают. Нужна калибровка.");return;}
-        }else{banned.clear();failures=0;noMoveFrames=0;}
-        lastBoard=board;lastCount=tiles.size();
+        lastCount=tiles.size();
         float threshold=prefs().getInt("tolerance",28)/100f;
         // Planning can be CPU-intensive; never block Accessibility's main thread.
         busy=true;
@@ -167,13 +185,63 @@ public final class VitaAccessibilityService extends AccessibilityService {
         },"vita-plan").start();
     }
 
+    /** Require two compatible observations before planning, including after a failed move.
+     * Classic pair: re-detect the second target after the first tap. */
+    private boolean verifyAndStabilize(TileVision.Detection seen){
+        if(beforeMove!=null&&pendingSecondTap){
+            Tile next=BoardObservation.at(seen.tiles,pendingSecond);
+            if(seen.trayMode||next==null||!BoardObservation.sameFace(next,pendingSecond)
+                ||Math.abs(seen.scale-beforeMove.scale)>0.001f){
+                if(++verificationFrames<3){schedule(300);return false;}
+                stop("Пауза: вторая плитка изменилась после первого касания.");return false;
+            }
+            pendingSecondTap=false;verificationFrames=0;busy=true;
+            tap(next.centerX()/seen.scale,next.centerY()/seen.scale,()->{
+                busy=false;schedule(Math.max(350,prefs().getInt("tap_delay",280)));
+            });
+            return false;
+        }
+        if(!sameFrame(stableFrame,seen)){
+            stableFrame=seen;
+            if(++unstableFrames>=12){stop("Пауза: поле не стабилизируется. Проверь анимацию или окно игры.");return false;}
+            schedule(300);return false;
+        }
+        unstableFrames=0;
+        if(beforeMove!=null){
+            boolean sameMode=beforeMove.trayMode==seen.trayMode&&Math.abs(beforeMove.scale-seen.scale)<0.001f;
+            boolean unchanged=sameFrame(beforeMove,seen);
+            boolean removed=sameMode&&(beforeMove.trayMode
+                ? !BoardObservation.remains(seen.tiles,pendingFirst)&&
+                    !BoardObservation.same(beforeMove.tray,seen.tray)
+                : BoardObservation.pairRemoved(seen.tiles,pendingFirst,pendingSecond));
+            if(removed){
+                banned.clear();failures=0;noMoveFrames=0;
+                publish(this,"Ход подтверждён · плиток: "+seen.tiles.size());
+            }else if(++verificationFrames<3){
+                schedule(350);return false;
+            }else if(unchanged&&beforeMove.trayMode&&BoardObservation.sameIds(beforeMove.tiles,seen.tiles)){
+                // Try another candidate only when the collector and board are demonstrably unchanged.
+                failures++;
+                if(failures>=5){stop("Пауза: игра не принимает касания.");return false;}
+                publish(this,"Касание не принято · ищу другой безопасный ход");
+            }else{
+                stop("Пауза: результат хода не подтверждён. Проверь поле перед продолжением.");return false;
+            }
+            beforeMove=null;pendingFirst=null;pendingSecond=null;verificationFrames=0;
+        }else if(!BoardObservation.sameIds(stableFrame.tiles,seen.tiles)){
+            banned.clear();
+        }
+        stableFrame=seen;
+        return true;
+    }
+
     private void executePlan(TileVision.Detection seen,MahjongSolver.Move move,MahjongSolver.TrayPlan plan){
         List<Tile> tiles=seen.tiles;
         if(move==null&&plan==null){
             if(tiles.isEmpty() && prefs().getBoolean("auto_next",true) && clickNextLevel()){
                 publish(this,"Продолжаю прохождение");handler.postDelayed(tick,1600);return;
             }
-            if(++noMoveFrames<3){publish(this,"Повторная проверка поля");handler.postDelayed(tick,650);return;}
+            if(++noMoveFrames<3){publish(this,"Повторная проверка поля");schedule(650);return;}
             stop(seen.trayMode
                 ?"Пауза: нет безопасного совпадения для лотка ("+seen.tray.size()+"/4)."
                 :"Пауза: нет уверенно распознанной свободной пары ("+tiles.size()+" плиток)");
@@ -182,28 +250,24 @@ public final class VitaAccessibilityService extends AccessibilityService {
         noMoveFrames=0;
         busy=true;
         final int delay=prefs().getInt("tap_delay",280);
-        final long actionGeneration=generation;
+        beforeMove=seen;stableFrame=null;verificationFrames=0;
         if(seen.trayMode){
             Tile target=plan.target;
+            pendingFirst=target;pendingSecond=null;pendingSecondTap=false;
             banned.add("C:"+target.id);
             publish(this,"Ход "+(++iterations)+" · лоток "+seen.tray.size()+"/4 · прогноз пар: "+plan.cleared);
             tap(target.centerX()/seen.scale,target.centerY()/seen.scale,()->{
-                busy=false;lastAction=System.currentTimeMillis();handler.postDelayed(tick,Math.max(400,delay));
+                busy=false;lastAction=System.currentTimeMillis();schedule(Math.max(350,delay));
             });
             return;
         }else{
             banned.add(MahjongSolver.pairKey(move.first,move.second));
             final Tile first=move.first,second=move.second;
             publish(this,"Ход "+(++iterations)+" · поле · плиток: "+tiles.size()+" · сходство: "+Math.round((1-move.distance)*100)+"%");
-            tap(first.centerX()/seen.scale,first.centerY()/seen.scale,()->
-                handler.postDelayed(()->{
-                    if(actionGeneration!=generation||!gameForeground()||!prefs().getBoolean("running",false)){
-                        busy=false;kick();return;
-                    }
-                    tap(second.centerX()/seen.scale,second.centerY()/seen.scale,()->{
-                        busy=false;lastAction=System.currentTimeMillis();handler.postDelayed(tick,Math.max(400,delay));
-                    });
-                },Math.max(80,delay)));
+            pendingFirst=first;pendingSecond=second;pendingSecondTap=true;
+            tap(first.centerX()/seen.scale,first.centerY()/seen.scale,()->{
+                busy=false;schedule(Math.max(300,delay));
+            });
         }
     }
 
@@ -240,10 +304,10 @@ public final class VitaAccessibilityService extends AccessibilityService {
         boolean accepted=dispatchGesture(builder.build(),new GestureResultCallback(){
             @Override public void onCompleted(GestureDescription gestureDescription){handler.post(complete);}
             @Override public void onCancelled(GestureDescription gestureDescription){
-                busy=false;publish(VitaAccessibilityService.this,"Касание отменено системой");handler.postDelayed(tick,800);
+                busy=false;stop("Касание отменено системой. Запусти решатель снова.");
             }
         },handler);
-        if(!accepted){busy=false;publish(this,"Система отклонила касание");handler.postDelayed(tick,1000);}
+        if(!accepted){busy=false;stop("Система отклонила касание. Запусти решатель снова.");}
     }
 
     private boolean clickNextLevel(){

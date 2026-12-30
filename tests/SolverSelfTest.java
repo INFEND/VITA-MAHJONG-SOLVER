@@ -1,6 +1,7 @@
 import java.util.*;
 import dev.infend.vitasolver.core.Tile;
 import dev.infend.vitasolver.core.MahjongSolver;
+import dev.infend.vitasolver.core.BoardObservation;
 
 /** Can be executed with plain Java 17 even without Android SDK. */
 public class SolverSelfTest {
@@ -57,7 +58,14 @@ public class SolverSelfTest {
         var rescue=MahjongSolver.findTrayPlan(List.of(tile(100,0,0),tile(101,0,3),tile(102,0,4)),line,0.2f,Set.of());
         require(rescue!=null&&rescue.target.id==0,"Existing match can rescue a nearly full tray");
         require(MahjongSolver.findTrayPlan(List.of(),List.of(tile(0,0,0)),0.2f,Set.of())==null,"No blind single");
-        System.out.println("SolverSelfTest: passed visible-board and collector planning regressions");
+        Tile old=tile(0,0,1);
+        Tile jitter=new Tile(0,3,102,50,64,old.signature);
+        require(BoardObservation.same(List.of(old),List.of(jitter)),"Small camera jitter is not a new board");
+        require(!BoardObservation.same(List.of(old),List.of(tile(0,0,2))),"Changed face detected");
+        require(!BoardObservation.sameIds(List.of(old),List.of(tile(8,0,1))),"Changed IDs invalidate bans");
+        require(!BoardObservation.pairRemoved(List.of(jitter),old,tile(1,100,1)),"One remaining tile is not a completed pair");
+        require(BoardObservation.pairRemoved(List.of(tile(0,0,2)),old,tile(1,100,1)),"New face and missing partner signal pair removal");
+        System.out.println("SolverSelfTest: passed board verification, visible-board and collector regressions");
     }
     private static void require(boolean c,String message){if(!c)throw new AssertionError(message);}
 }

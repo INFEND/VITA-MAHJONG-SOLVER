@@ -110,6 +110,19 @@ public final class MainActivity extends Activity {
         LinearLayout options=panel();spaced(root,options,16);
         spaced(options,label("НАСТРОЙКИ РЕШАТЕЛЯ",12,CYAN,true),0);
         toggle(options,"Автопереход на следующий уровень","auto_next",true);
+        spaced(options,label("Режим игрового поля",13,FG,true),16);
+        Button mode=button(modeLabel());spaced(options,mode,6);
+        mode.setOnClickListener(v->{
+            String[] values={"auto","classic","tray"};
+            String[] titles={"Автоматически (по цвету лотка)","Классические пары","Лоток на 4 плитки"};
+            int selected=java.util.Arrays.asList(values).indexOf(prefs().getString("game_mode","auto"));
+            new AlertDialog.Builder(this).setTitle("Режим поля")
+                .setSingleChoiceItems(titles,Math.max(0,selected),(d,which)->{
+                    if(prefs().getBoolean("running",false))VitaAccessibilityService.toggleRunning();
+                    prefs().edit().putString("game_mode",values[which]).apply();
+                    mode.setText(modeLabel());d.dismiss();
+                }).setNegativeButton("Отмена",null).show();
+        });
         spaced(options,label("Задержка между касаниями",13,FG,true),16);
         final TextView speedValue=label("",12,MUTED,false);spaced(options,speedValue,5);
         SeekBar delay=new SeekBar(this);delay.setMax(1050);
@@ -137,6 +150,10 @@ public final class MainActivity extends Activity {
         check.setOnClickListener(v->checkUpdate());
         spaced(root,label("Сервис обрабатывает скриншоты только на устройстве. Режим с верхним лотком распознаётся отдельно. Для скрытых плиток, рекламы и нестандартных раскладок автоматическое прохождение пока не гарантировано.",12,MUTED,false),20);
         setContentView(scroll);
+    }
+    private String modeLabel(){
+        String mode=prefs().getString("game_mode","auto");
+        return "classic".equals(mode)?"Классические пары":"tray".equals(mode)?"Лоток на 4 плитки":"Автоматически";
     }
     private void toggle(LinearLayout box,String title,String pref,boolean def){
         Switch sw=new Switch(this);sw.setText(title);sw.setTextColor(FG);sw.setTextSize(13);
